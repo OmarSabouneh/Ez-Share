@@ -98,7 +98,7 @@ const State = {
   receiverPairCode: '',
   localInfo: {
     deviceName: 'This Device',
-    version: '3.2.0',
+    version: '3.3.0',
     ip: '127.0.0.1',
     os: 'windows',
     networkName: '',
@@ -1507,11 +1507,19 @@ function setupIPCListeners() {
 // ==========================================================================
 
 async function initApp() {
-  // Sync saved theme with native Windows title bar / Android system bars
+  // 1. Render UI synchronously BEFORE awaiting IPC so first paint is instant
+  renderThemeGallery();
+  renderStagedFiles();
+  setupEventListeners();
+  setupIPCListeners();
+  renderActiveView();
+
+  // 2. Sync saved theme with native Windows title bar / Android system bars
   if (window.EzShareThemes) {
     window.EzShareThemes.apply(window.EzShareThemes.getSavedId(), true);
   }
 
+  // 3. Hydrate local info asynchronously without blocking initial paint
   try {
     State.localInfo = await window.ezshare.getLocalInfo();
     if (State.localInfo.networkStatus) State.networkStatus = State.localInfo.networkStatus;
@@ -1531,6 +1539,7 @@ async function initApp() {
     } else {
       State.iconThemeOverride = State.localInfo.iconThemeOverride || 'auto';
       populateIconPaletteDropdown();
+      updateWindowsIconPreview();
       // Pre-generate all 16 palette .ico files into %LocalAppData%\EzShare\icons
       if (window.ezshare.syncAllThemeIcons && window.EzShareThemes) {
         const specs = window.EzShareThemes.list.map(t => ({
@@ -1552,12 +1561,6 @@ async function initApp() {
   } catch (err) {
     console.error('Failed to initialize local info:', err);
   }
-
-  renderThemeGallery();
-  renderStagedFiles();
-  setupEventListeners();
-  setupIPCListeners();
-  renderActiveView();
 }
 
 window.addEventListener('DOMContentLoaded', initApp);

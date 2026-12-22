@@ -123,7 +123,7 @@
                     </Border>
                     <TextBlock Text="EzShare" Foreground="{DynamicResource TitleBarFgBrush}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" />
                     <Border Background="{DynamicResource TitleBarBadgeBgBrush}" BorderBrush="{DynamicResource TitleBarBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="v3.2" Foreground="{DynamicResource TitleBarMutedBrush}" FontSize="10" FontWeight="SemiBold" FontFamily="Consolas" />
+                        <TextBlock Text="v3.3" Foreground="{DynamicResource TitleBarMutedBrush}" FontSize="10" FontWeight="SemiBold" FontFamily="Consolas" />
                     </Border>
                 </StackPanel>
 
@@ -145,7 +145,9 @@
             </Grid>
         </Border>
 
-        <!-- WebView2 Host Area -->
-        <wv2:WebView2 Grid.Row="1" Name="WebView" DefaultBackgroundColor="Transparent" />
+        <!-- WebView2 Host Area (DefaultBackgroundColor synced to saved theme on Frame 0) -->
+        <Grid Grid.Row="1" Background="{DynamicResource WindowBgBrush}">
+            <wv2:WebView2 Name="WebView" />
+        </Grid>
     </Grid>
 </Window>

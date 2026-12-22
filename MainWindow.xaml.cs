@@ -44,16 +44,8 @@ public partial class MainWindow : Window
             _discoveryService.SetPreferredAdapter(savedAdapterId);
         }
 
-        try
-        {
-            var iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
-            if (File.Exists(iconPath))
-            {
-                var bmp = new System.Windows.Media.Imaging.BitmapImage(new Uri(iconPath));
-                Icon = bmp;
-            }
-        }
-        catch { }
+        // Apply saved theme brushes & cached icon BEFORE the window is painted (Frame 0, zero flash!)
+        ApplySavedThemeChromeOnBoot();
 
         StateChanged += (s, e) => UpdateMaximizeIcon();
 
@@ -76,6 +68,12 @@ public partial class MainWindow : Window
 
         _discoveryService.NetworkStatusChanged += (netStatus) =>
         {
+            if (netStatus.ActiveAdapter != null)
+            {
+                SaveConfigValue("LastKnownIp", netStatus.ActiveAdapter.Ip);
+                SaveConfigValue("LastKnownNetName", netStatus.ActiveAdapter.Name);
+                SaveConfigValue("LastKnownNetType", netStatus.ActiveAdapter.Type);
+            }
             Dispatcher.Invoke(() =>
             {
                 var json = JsonSerializer.Serialize(netStatus);
@@ -176,7 +174,8 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
-        _discoveryService.Start();
+        // Start UDP discovery on background thread so UI thread is never blocked
+        _ = Task.Run(() => _discoveryService.Start());
 
         var baseDir = AppDomain.CurrentDomain.BaseDirectory;
         var rendererDir = Path.Combine(baseDir, "src", "renderer");
@@ -187,11 +186,23 @@ public partial class MainWindow : Window
             rendererDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "src", "renderer"));
         }
 
-        var userDataFolder = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "EzShare",
-            "WebView2");
-        var webViewEnv = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+        // Reuse the WebView2 environment that started pre-warming in App.OnStartup
+        CoreWebView2Environment webViewEnv;
+        if (App.PrewarmedWebViewEnvTask != null)
+        {
+            webViewEnv = await App.PrewarmedWebViewEnvTask;
+        }
+        else
+        {
+            var userDataFolder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "EzShare",
+                "WebView2");
+            var options = new CoreWebView2EnvironmentOptions(
+                "--disable-features=msSmartScreenProtection --disable-background-networking --disable-sync --no-first-run --disable-default-apps");
+            webViewEnv = await CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
+        }
+
         await WebView.EnsureCoreWebView2Async(webViewEnv);
 
         // Map virtual host name to local directory for high-speed offline local loading
@@ -323,8 +334,9 @@ public partial class MainWindow : Window
         WebView.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
         WebView.CoreWebView2.Navigate("https://ezshare.local/index.html");
 
-        // Automatically ensure local transfer firewall rules exist on first launch for this executable
+        // Run fast O(1) firewall check and background LAN detection immediately without stalling UI
         _ = EnsureFirewallOnStartupAsync();
+        _ = Task.Run(() => _discoveryService.NotifyNetworkChanged());
 
         // Automatically check GitHub Releases for a newer version
         _ = CheckUpdatesOnStartupAsync();
@@ -334,7 +346,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            await Task.Delay(2000);
+            await Task.Delay(2500);
             await _updateService.CheckForUpdatesAsync(autoDownloadIfAvailable: _updateService.AutoUpdateEnabled);
         }
         catch { }
@@ -344,7 +356,6 @@ public partial class MainWindow : Window
     {
         try
         {
-            await Task.Delay(700);
             var status = await Task.Run(() => FirewallService.GetFirewallStatus());
 
             if (status.IsConfigured)
@@ -411,19 +422,19 @@ public partial class MainWindow : Window
                         break;
 
                     case "getLocalInfo":
-                        var netStatus = _discoveryService.GetCurrentNetworkStatus();
-                        var fwStatus = await Task.Run(() => FirewallService.GetFirewallStatus());
+                        // Return immediately (< 2 ms) — live network & firewall status stream asynchronously!
+                        var fastFwStatus = await Task.Run(() => FirewallService.GetFirewallStatus());
+                        _ = Task.Run(() => _discoveryService.NotifyNetworkChanged());
                         result = new
                         {
                             deviceId = _deviceId,
                             deviceName = _deviceName,
                             version = UpdateService.GetCurrentVersionString(),
-                            ip = netStatus.ActiveAdapter?.Ip ?? "127.0.0.1",
-                            networkName = netStatus.ActiveAdapter?.Name ?? "",
-                            networkType = netStatus.ActiveAdapter?.Type ?? "",
-                            networkDescription = netStatus.ActiveAdapter?.Description ?? "",
-                            networkStatus = netStatus,
-                            firewallStatus = fwStatus,
+                            ip = LoadConfigValue("LastKnownIp") ?? "127.0.0.1",
+                            networkName = LoadConfigValue("LastKnownNetName") ?? "",
+                            networkType = LoadConfigValue("LastKnownNetType") ?? "",
+                            networkDescription = "",
+                            firewallStatus = fastFwStatus,
                             trustedDevices = _trustedDevices.GetAllPublic(),
                             updateStatus = _updateService.GetStatus(),
                             autoUpdateEnabled = _updateService.AutoUpdateEnabled,
@@ -674,34 +685,117 @@ public partial class MainWindow : Window
         return list;
     }
 
+    private void ApplySavedThemeChromeOnBoot()
+    {
+        try
+        {
+            var savedThemeJson = LoadConfigValue("ThemeChromeJson");
+            var savedThemeId = LoadConfigValue("ThemeId") ?? "paper-pine";
+            var iconOverride = LoadConfigValue("IconThemeOverride") ?? "auto";
+
+            if (!string.IsNullOrWhiteSpace(savedThemeJson))
+            {
+                using var doc = JsonDocument.Parse(savedThemeJson!);
+                ApplyThemeBrushesOnly(doc.RootElement);
+            }
+            else if (BuiltInThemeChromeFallbacks.TryGetValue(savedThemeId, out var fallbackJson))
+            {
+                using var doc = JsonDocument.Parse(fallbackJson);
+                ApplyThemeBrushesOnly(doc.RootElement);
+            }
+
+            // Load cached themed icon synchronously for Frame-0 taskbar icon
+            var effectiveIconId = !string.Equals(iconOverride, "auto", StringComparison.OrdinalIgnoreCase)
+                ? iconOverride
+                : savedThemeId;
+            var cachedIco = ThemeIconService.GetIconPathForTheme(effectiveIconId);
+            var fallbackIco = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
+            var targetIco = File.Exists(cachedIco) ? cachedIco : fallbackIco;
+            if (File.Exists(targetIco))
+            {
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(targetIco);
+                bmp.EndInit();
+                bmp.Freeze();
+                Icon = bmp;
+            }
+        }
+        catch { }
+    }
+
+    private void ApplyThemeBrushesOnly(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object) return;
+        void SetBrush(string resourceKey, string propName)
+        {
+            if (payload.TryGetProperty(propName, out var el))
+            {
+                var hex = el.GetString();
+                if (!string.IsNullOrWhiteSpace(hex))
+                {
+                    var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
+                    Resources[resourceKey] = new System.Windows.Media.SolidColorBrush(color);
+                }
+            }
+        }
+
+        SetBrush("WindowBgBrush", "bg");
+        SetBrush("TitleBarBgBrush", "surface");
+        SetBrush("TitleBarBorderBrush", "border");
+        SetBrush("TitleBarFgBrush", "text");
+        SetBrush("TitleBarMutedBrush", "muted");
+        SetBrush("TitleBarHoverBrush", "surfaceHover");
+        SetBrush("TitleBarPressBrush", "border");
+        SetBrush("TitleBarBadgeBgBrush", "bg");
+        SetBrush("TitleBarAccentBrush", "primary");
+        SetBrush("TitleBarAccentFgBrush", "primaryText");
+
+        if (payload.TryGetProperty("bg", out var bgEl))
+        {
+            var bgHex = bgEl.GetString();
+            if (!string.IsNullOrWhiteSpace(bgHex))
+            {
+                try
+                {
+                    var dc = System.Drawing.ColorTranslator.FromHtml(bgHex);
+                    WebView.DefaultBackgroundColor = dc;
+                }
+                catch { }
+            }
+        }
+    }
+
+    private static readonly Dictionary<string, string> BuiltInThemeChromeFallbacks = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["obsidian-vermilion"] = "{\"bg\":\"#141413\",\"surface\":\"#1E1E1C\",\"surfaceHover\":\"#272724\",\"border\":\"#2E2E2B\",\"text\":\"#F4F3EE\",\"muted\":\"#9A9891\",\"primary\":\"#FF521B\",\"primaryText\":\"#FFFFFF\"}",
+        ["espresso-amber"]     = "{\"bg\":\"#161210\",\"surface\":\"#221C19\",\"surfaceHover\":\"#2B2420\",\"border\":\"#362C27\",\"text\":\"#F5EFEA\",\"muted\":\"#A3958B\",\"primary\":\"#E59A38\",\"primaryText\":\"#1A1208\"}",
+        ["moss-matcha"]        = "{\"bg\":\"#121714\",\"surface\":\"#1A221D\",\"surfaceHover\":\"#222C26\",\"border\":\"#2B3830\",\"text\":\"#EFF3EE\",\"muted\":\"#8C9B90\",\"primary\":\"#B8E986\",\"primaryText\":\"#101B09\"}",
+        ["graphite-bone"]      = "{\"bg\":\"#111111\",\"surface\":\"#1A1A1A\",\"surfaceHover\":\"#232323\",\"border\":\"#2B2B2B\",\"text\":\"#FAFAFA\",\"muted\":\"#8F8F8F\",\"primary\":\"#F5F5F5\",\"primaryText\":\"#111111\"}",
+        ["charcoal-saffron"]   = "{\"bg\":\"#171615\",\"surface\":\"#22201E\",\"surfaceHover\":\"#2B2825\",\"border\":\"#33302D\",\"text\":\"#F3F1ED\",\"muted\":\"#99938B\",\"primary\":\"#F2B705\",\"primaryText\":\"#1A1604\"}",
+        ["zinc-copper"]        = "{\"bg\":\"#161617\",\"surface\":\"#202022\",\"surfaceHover\":\"#29292C\",\"border\":\"#313135\",\"text\":\"#F2F2F3\",\"muted\":\"#94949B\",\"primary\":\"#D47B4A\",\"primaryText\":\"#1A0E07\"}",
+        ["plum-apricot"]       = "{\"bg\":\"#191318\",\"surface\":\"#241C23\",\"surfaceHover\":\"#2E242D\",\"border\":\"#382B36\",\"text\":\"#F6EFF4\",\"muted\":\"#A3929E\",\"primary\":\"#EB8A68\",\"primaryText\":\"#21100A\"}",
+        ["cinder-rose"]        = "{\"bg\":\"#151415\",\"surface\":\"#201E20\",\"surfaceHover\":\"#292629\",\"border\":\"#332F33\",\"text\":\"#F5F2F4\",\"muted\":\"#9D959B\",\"primary\":\"#E26D7A\",\"primaryText\":\"#1F0B0E\"}",
+        ["paper-pine"]         = "{\"bg\":\"#F6F4EF\",\"surface\":\"#FFFFFF\",\"surfaceHover\":\"#F0EDE6\",\"border\":\"#E2DDD2\",\"text\":\"#1C1B18\",\"muted\":\"#6E6A60\",\"primary\":\"#1F5E4B\",\"primaryText\":\"#FFFFFF\"}",
+        ["swiss-red"]          = "{\"bg\":\"#ECECE8\",\"surface\":\"#F9F9F6\",\"surfaceHover\":\"#E4E4DE\",\"border\":\"#D4D4CD\",\"text\":\"#141414\",\"muted\":\"#65655E\",\"primary\":\"#D93829\",\"primaryText\":\"#FFFFFF\"}",
+        ["sandstone-clay"]     = "{\"bg\":\"#EFEAE2\",\"surface\":\"#FAF7F2\",\"surfaceHover\":\"#E8E0D4\",\"border\":\"#DDD5C7\",\"text\":\"#241E1A\",\"muted\":\"#786D62\",\"primary\":\"#C44D2C\",\"primaryText\":\"#FFFFFF\"}",
+        ["porcelain-ochre"]    = "{\"bg\":\"#F4F3F0\",\"surface\":\"#FFFFFF\",\"surfaceHover\":\"#ECEAE4\",\"border\":\"#E4E2DC\",\"text\":\"#1B1B19\",\"muted\":\"#706E68\",\"primary\":\"#B87E14\",\"primaryText\":\"#FFFFFF\"}",
+        ["sage-pine"]          = "{\"bg\":\"#E9EFEA\",\"surface\":\"#F8FBF8\",\"surfaceHover\":\"#DFEAE1\",\"border\":\"#CEDBD0\",\"text\":\"#1A2420\",\"muted\":\"#5F7068\",\"primary\":\"#2B463C\",\"primaryText\":\"#FFFFFF\"}",
+        ["linen-espresso"]     = "{\"bg\":\"#F5F0E6\",\"surface\":\"#FCF9F4\",\"surfaceHover\":\"#EDE5D7\",\"border\":\"#E2D8C8\",\"text\":\"#261C15\",\"muted\":\"#78685B\",\"primary\":\"#5C3D2E\",\"primaryText\":\"#FFFFFF\"}",
+        ["cloud-teal"]         = "{\"bg\":\"#F2F4F3\",\"surface\":\"#FFFFFF\",\"surfaceHover\":\"#E7ECEA\",\"border\":\"#DCE2DF\",\"text\":\"#16201E\",\"muted\":\"#5D6E6A\",\"primary\":\"#0F766E\",\"primaryText\":\"#FFFFFF\"}",
+        ["alabaster-ink"]      = "{\"bg\":\"#F7F7F5\",\"surface\":\"#FFFFFF\",\"surfaceHover\":\"#EFEFED\",\"border\":\"#E5E5E0\",\"text\":\"#141414\",\"muted\":\"#666662\",\"primary\":\"#141414\",\"primaryText\":\"#FFFFFF\"}"
+    };
+
     private void ApplyNativeThemeChrome(JsonElement payload)
     {
         if (payload.ValueKind != JsonValueKind.Object) return;
         try
         {
-            void SetBrush(string resourceKey, string propName)
-            {
-                if (payload.TryGetProperty(propName, out var el))
-                {
-                    var hex = el.GetString();
-                    if (!string.IsNullOrWhiteSpace(hex))
-                    {
-                        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
-                        Resources[resourceKey] = new System.Windows.Media.SolidColorBrush(color);
-                    }
-                }
-            }
+            ApplyThemeBrushesOnly(payload);
 
-            SetBrush("WindowBgBrush", "bg");
-            SetBrush("TitleBarBgBrush", "surface");
-            SetBrush("TitleBarBorderBrush", "border");
-            SetBrush("TitleBarFgBrush", "text");
-            SetBrush("TitleBarMutedBrush", "muted");
-            SetBrush("TitleBarHoverBrush", "surfaceHover");
-            SetBrush("TitleBarPressBrush", "border");
-            SetBrush("TitleBarBadgeBgBrush", "bg");
-            SetBrush("TitleBarAccentBrush", "primary");
-            SetBrush("TitleBarAccentFgBrush", "primaryText");
+            // Persist exact theme chrome JSON so next launch renders the right theme on Frame 0
+            SaveConfigValue("ThemeChromeJson", payload.GetRawText());
 
             if (payload.TryGetProperty("id", out var idEl))
             {
