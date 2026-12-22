@@ -1,31 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Obsidian & Vermilion geometric eZ monogram centered in 66dp adaptive safe zone -->
+<!-- Warm Paper & Pine standardized geometric eZ monogram in 66dp adaptive safe zone -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Geometric lowercase 'e' in Braun Signal Vermilion (#FF521B) -->
+    <!-- Lowercase geometric 'e' in Deep Pine (#1F5E4B) -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#FF521B"
-        android:strokeWidth="6.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M29.5,56.5 H51.5 C51.5,48.5 46.8,43.8 40.5,43.8 C34.0,43.8 29.5,48.8 29.5,56.2 C29.5,63.8 34.4,68.8 41.4,68.8 C45.8,68.8 49.0,67.0 50.8,64.4" />
-
-    <!-- Geometric bold uppercase 'Z' in Warm Chalk (#F4F3EE) -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#F4F3EE"
+        android:strokeColor="#1F5E4B"
         android:strokeWidth="6.4"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M58.5,40.0 H79.0 L58.5,68.2 H79.5" />
+        android:pathData="M28.2,55.5 L48.8,55.5 A10.3,11.0 0 1 0 46.4,62.6" />
 
-    <!-- Subtle Vermilion transfer dot accent -->
+    <!-- Uppercase geometric 'Z' in Warm Charcoal Ink (#1C1B18) -->
     <path
-        android:fillColor="#FF521B"
-        android:pathData="M78.5,39.8 m-2.8,0 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0" />
+        android:fillColor="#00000000"
+        android:strokeColor="#1C1B18"
+        android:strokeWidth="6.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M56.2,40.8 L76.6,40.8 L56.2,66.6 L77.0,66.6" />
 </vector>

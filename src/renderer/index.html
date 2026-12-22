@@ -15,7 +15,12 @@
          ==================================================================== -->
     <aside class="sidebar" id="desktopSidebar">
       <div class="sidebar-brand">
-        <div class="brand-mark">eZ</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="ez-logo-svg" viewBox="0 0 108 108" fill="none">
+            <path d="M 18.5,56.5 L 46.5,56.5 A 14,15 0 1 0 43.22,66.14" stroke="var(--primary)" stroke-width="8.8" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 56,36.5 L 83.5,36.5 L 56,71.5 L 84,71.5" stroke="var(--text)" stroke-width="8.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
         <div class="brand-meta">
           <span class="brand-name">EzShare</span>
           <span class="brand-sub">Direct LAN Transfer</span>
@@ -92,7 +97,12 @@
       <!-- Mobile Compact Top Bar (< 760px) -->
       <header class="mobile-header">
         <div class="mobile-brand">
-          <div class="brand-mark sm">eZ</div>
+          <div class="brand-mark sm" aria-hidden="true">
+            <svg class="ez-logo-svg" viewBox="0 0 108 108" fill="none">
+              <path d="M 18.5,56.5 L 46.5,56.5 A 14,15 0 1 0 43.22,66.14" stroke="var(--primary)" stroke-width="9.2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M 56,36.5 L 83.5,36.5 L 56,71.5 L 84,71.5" stroke="var(--text)" stroke-width="9.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
           <span class="brand-name">EzShare</span>
         </div>
         <div class="mobile-net-pill" id="mobileNetPill">
@@ -323,7 +333,7 @@
 
               <div class="panel">
                 <div class="panel-head">
-                  <span class="panel-label">GitHub Auto-Update (<span class="mono" id="modalAppVersion">v3.1.0</span>)</span>
+                  <span class="panel-label">GitHub Auto-Update (<span class="mono" id="modalAppVersion">v3.2.0</span>)</span>
                   <label class="toggle-inline">
                     <input type="checkbox" id="chkAutoUpdate" checked />
                     <span>Auto</span>
@@ -348,15 +358,18 @@
               <p class="page-sub" id="themesPageSub">Choose from 16 handcrafted palettes. Window and system chrome update live.</p>
             </div>
             <div class="page-head-actions">
-              <span class="active-theme-chip" id="activeThemeChip">Obsidian &amp; Vermilion</span>
+              <span class="active-theme-chip" id="activeThemeChip">Warm Paper &amp; Pine</span>
             </div>
           </div>
 
           <!-- Windows Shortcut & Taskbar Icon Sync Panel (Windows only) -->
           <div class="panel icon-sync-panel" id="windowsIconPanel" style="display: none;">
             <div class="icon-sync-left">
-              <div class="icon-preview-tile" id="iconPreviewTile">
-                <span class="icon-preview-e" id="iconPreviewE">e</span><span class="icon-preview-z" id="iconPreviewZ">Z</span>
+              <div class="icon-preview-tile" id="iconPreviewTile" aria-hidden="true">
+                <svg class="ez-logo-svg" viewBox="0 0 108 108" fill="none">
+                  <path id="iconPreviewE" d="M 18.5,56.5 L 46.5,56.5 A 14,15 0 1 0 43.22,66.14" stroke="#1F5E4B" stroke-width="8.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path id="iconPreviewZ" d="M 56,36.5 L 83.5,36.5 L 56,71.5 L 84,71.5" stroke="#1C1B18" stroke-width="8.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </div>
               <div class="icon-sync-copy">
                 <div class="icon-sync-title">Windows Taskbar &amp; Shortcut Icon</div>

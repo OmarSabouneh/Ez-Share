@@ -392,9 +392,9 @@ public class MainActivity extends AppCompatActivity {
     private void applySystemBarTheme(String payloadJson) {
         try {
             JSONObject obj = new JSONObject(payloadJson);
-            String surfaceHex = obj.optString("surface", "#1E1E1C");
-            String bgHex = obj.optString("bg", "#141413");
-            boolean isLight = obj.optBoolean("isLight", false);
+            String surfaceHex = obj.optString("surface", "#FFFFFF");
+            String bgHex = obj.optString("bg", "#F6F4EF");
+            boolean isLight = obj.optBoolean("isLight", true);
 
             Window window = getWindow();
             if (window != null) {

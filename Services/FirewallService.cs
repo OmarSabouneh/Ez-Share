@@ -116,12 +116,14 @@ public static class FirewallService
                             bool sameExe = !string.IsNullOrEmpty(appName) &&
                                            string.Equals(appName, exePath, StringComparison.OrdinalIgnoreCase);
 
+                            bool isPortWideOrSameExe = string.IsNullOrEmpty(appName) || sameExe;
+
                             if (sameExe && action == NetFwActionBlock)
                             {
                                 status.HasBlockingRule = true;
                             }
 
-                            if (action == NetFwActionAllow && sameExe)
+                            if (action == NetFwActionAllow && isPortWideOrSameExe)
                             {
                                 if (string.Equals(ruleName, DiscoveryRuleName, StringComparison.OrdinalIgnoreCase))
                                 {
@@ -264,7 +266,8 @@ public static class FirewallService
                         direction == NetFwRuleDirIn &&
                         action == NetFwActionBlock &&
                         !string.IsNullOrEmpty(appName) &&
-                        string.Equals(appName, exePath, StringComparison.OrdinalIgnoreCase);
+                        (string.Equals(appName, exePath, StringComparison.OrdinalIgnoreCase) ||
+                         appName.EndsWith("\\EzShare.exe", StringComparison.OrdinalIgnoreCase));
 
                     if (isOurNamedRule || isBlockingOurExe)
                     {
@@ -280,11 +283,10 @@ public static class FirewallService
                 try { policy.Rules.Remove(name); } catch { }
             }
 
-            // 2. Add LAN Discovery Rule (UDP 53317, LocalSubnet only)
+            // 2. Add LAN Discovery Rule (UDP 53317, LocalSubnet only — path-independent so updates never re-prompt)
             dynamic discoveryRule = Activator.CreateInstance(ruleType)!;
             discoveryRule.Name = DiscoveryRuleName;
             discoveryRule.Description = "Allows EzShare local network peer discovery on UDP port 53317 (local subnet only).";
-            discoveryRule.ApplicationName = exePath;
             discoveryRule.Protocol = NetFwIpProtocolUdp;
             discoveryRule.LocalPorts = DiscoveryService.DiscoveryPort.ToString();
             discoveryRule.RemoteAddresses = "LocalSubnet";
@@ -294,11 +296,10 @@ public static class FirewallService
             discoveryRule.Enabled = true;
             policy.Rules.Add(discoveryRule);
 
-            // 3. Add LAN File Transfer Rule (TCP 53318-53327, LocalSubnet only)
+            // 3. Add LAN File Transfer Rule (TCP 53318-53327, LocalSubnet only — path-independent so updates never re-prompt)
             dynamic transferRule = Activator.CreateInstance(ruleType)!;
             transferRule.Name = TransferRuleName;
             transferRule.Description = "Allows EzShare direct local network file transfers on TCP ports 53318-53327 (local subnet only).";
-            transferRule.ApplicationName = exePath;
             transferRule.Protocol = NetFwIpProtocolTcp;
             transferRule.LocalPorts = $"{TransferServer.DefaultPort}-{TransferServer.DefaultPort + 9}";
             transferRule.RemoteAddresses = "LocalSubnet";
@@ -326,12 +327,12 @@ public static class FirewallService
             bool r1 = RunNetsh(
                 $"advfirewall firewall add rule name=\"{DiscoveryRuleName}\" dir=in action=allow " +
                 $"protocol=UDP localport={DiscoveryService.DiscoveryPort} remoteip=localsubnet " +
-                $"program=\"{exePath}\" profile=domain,private,public enable=yes");
+                $"profile=domain,private,public enable=yes");
 
             bool r2 = RunNetsh(
                 $"advfirewall firewall add rule name=\"{TransferRuleName}\" dir=in action=allow " +
                 $"protocol=TCP localport={TransferServer.DefaultPort}-{TransferServer.DefaultPort + 9} remoteip=localsubnet " +
-                $"program=\"{exePath}\" profile=domain,private,public enable=yes");
+                $"profile=domain,private,public enable=yes");
 
             return r1 && r2;
         }
@@ -361,7 +362,6 @@ public static class FirewallService
             proc.WaitForExit(3000);
 
             return proc.ExitCode == 0 &&
-                   output.IndexOf(exePath, StringComparison.OrdinalIgnoreCase) >= 0 &&
                    output.IndexOf("Allow", StringComparison.OrdinalIgnoreCase) >= 0;
         }
         catch

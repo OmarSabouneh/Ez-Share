@@ -4,29 +4,29 @@
    ========================================================================== */
 
 :root {
-  --bg: #141413;
-  --surface: #1E1E1C;
-  --surface-hover: #272724;
-  --raised: #252522;
-  --border: #2E2E2B;
-  --border-strong: #3F3F3A;
-  --text: #F4F3EE;
-  --muted: #9A9891;
-  --subtle: #6E6C66;
-  --primary: #FF521B;
-  --primary-hover: #E84612;
+  --bg: #F6F4EF;
+  --surface: #FFFFFF;
+  --surface-hover: #F0EDE6;
+  --raised: #FAF8F4;
+  --border: #E2DDD2;
+  --border-strong: #CEC7B8;
+  --text: #1C1B18;
+  --muted: #6E6A60;
+  --subtle: #969186;
+  --primary: #1F5E4B;
+  --primary-hover: #174A3B;
   --primary-text: #FFFFFF;
-  --primary-soft: rgba(255, 82, 27, 0.14);
-  --secondary: #34C77B;
-  --secondary-text: #0C1F14;
-  --secondary-soft: rgba(52, 199, 123, 0.14);
-  --danger: #EF4444;
-  --danger-soft: rgba(239, 68, 68, 0.14);
-  --warn: #F59E0B;
-  --warn-soft: rgba(245, 158, 11, 0.15);
-  --track: #2B2B28;
+  --primary-soft: rgba(31, 94, 75, 0.10);
+  --secondary: #C96A2B;
+  --secondary-text: #FFFFFF;
+  --secondary-soft: rgba(201, 106, 43, 0.12);
+  --danger: #C93636;
+  --danger-soft: rgba(201, 54, 54, 0.10);
+  --warn: #B4690E;
+  --warn-soft: rgba(180, 105, 14, 0.12);
+  --track: #E6E1D6;
 
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-sans: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Nunito', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'SF Mono', Consolas, monospace;
 
   --radius-xs: 6px;
@@ -123,14 +123,12 @@ button:disabled {
 }
 
 .brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  background: var(--primary);
-  color: var(--primary-text);
-  font-weight: 800;
-  font-size: 14px;
-  letter-spacing: -0.04em;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  padding: 2px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -138,10 +136,16 @@ button:disabled {
 }
 
 .brand-mark.sm {
-  width: 26px;
-  height: 26px;
-  font-size: 11px;
-  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  padding: 2px;
+}
+
+.ez-logo-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .brand-meta {
@@ -1161,17 +1165,15 @@ button:disabled {
 }
 
 .icon-preview-tile {
-  width: 48px;
-  height: 48px;
+  width: 50px;
+  height: 50px;
   border-radius: 12px;
   border: 1.5px solid var(--border-strong);
   background: var(--surface);
+  padding: 3px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 800;
-  font-size: 20px;
-  letter-spacing: -0.05em;
   flex-shrink: 0;
 }
 
@@ -1271,11 +1273,11 @@ button:disabled {
 }
 
 .theme-preview-logo {
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  font-size: 9px;
-  font-weight: 800;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  padding: 1.5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

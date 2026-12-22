@@ -4,7 +4,7 @@
 
 (function () {
   const STORAGE_KEY = 'ezshare_theme_v3';
-  const DEFAULT_THEME_ID = 'obsidian-vermilion';
+  const DEFAULT_THEME_ID = 'paper-pine';
 
   const THEMES = [
     // ── DARK THEMES (8) ────────────────────────────────────────────────────
@@ -461,7 +461,7 @@
   ];
 
   function getThemeById(id) {
-    return THEMES.find(t => t.id === id) || THEMES[0];
+    return THEMES.find(t => t.id === id) || THEMES.find(t => t.id === DEFAULT_THEME_ID) || THEMES[0];
   }
 
   function getSavedThemeId() {

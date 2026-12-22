@@ -14,25 +14,25 @@ namespace EzShare.Services;
 public class ThemePaletteIconSpec
 {
     [JsonPropertyName("id")]
-    public string Id { get; set; } = "obsidian-vermilion";
+    public string Id { get; set; } = "paper-pine";
 
     [JsonPropertyName("name")]
-    public string Name { get; set; } = "Obsidian & Vermilion";
+    public string Name { get; set; } = "Warm Paper & Pine";
 
     [JsonPropertyName("bg")]
-    public string Bg { get; set; } = "#141413";
+    public string Bg { get; set; } = "#F6F4EF";
 
     [JsonPropertyName("surface")]
-    public string Surface { get; set; } = "#1E1E1C";
+    public string Surface { get; set; } = "#FFFFFF";
 
     [JsonPropertyName("border")]
-    public string Border { get; set; } = "#2E2E2B";
+    public string Border { get; set; } = "#E2DDD2";
 
     [JsonPropertyName("primary")]
-    public string Primary { get; set; } = "#FF521B";
+    public string Primary { get; set; } = "#1F5E4B";
 
     [JsonPropertyName("text")]
-    public string Text { get; set; } = "#F4F3EE";
+    public string Text { get; set; } = "#1C1B18";
 }
 
 public class ShortcutSyncResult
@@ -332,11 +332,11 @@ public static class ThemeIconService
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.Clear(System.Drawing.Color.Transparent);
 
-        var bgColor = ParseHex(spec.Bg, "#141413");
-        var surfaceColor = ParseHex(spec.Surface, "#1E1E1C");
-        var borderColor = ParseHex(spec.Border, "#2E2E2B");
-        var primaryColor = ParseHex(spec.Primary, "#FF521B");
-        var textColor = ParseHex(spec.Text, "#F4F3EE");
+        var bgColor = ParseHex(spec.Bg, "#F6F4EF");
+        var surfaceColor = ParseHex(spec.Surface, "#FFFFFF");
+        var borderColor = ParseHex(spec.Border, "#E2DDD2");
+        var primaryColor = ParseHex(spec.Primary, "#1F5E4B");
+        var textColor = ParseHex(spec.Text, "#1C1B18");
 
         float s = size;
         float pad = s * 0.04f;
@@ -420,7 +420,7 @@ public static class ThemeIconService
 
     private static string SanitizeId(string? id)
     {
-        if (string.IsNullOrWhiteSpace(id)) return "obsidian-vermilion";
+        if (string.IsNullOrWhiteSpace(id)) return "paper-pine";
         var clean = id!.Trim().ToLowerInvariant();
         foreach (var c in Path.GetInvalidFileNameChars())
         {

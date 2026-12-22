@@ -1,26 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Material You / Android 13+ Monochrome themed icon layer (automatically tinted to phone theme) -->
+<!-- Material You / Android 13+ Monochrome themed icon layer (standardized geometric eZ) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Clean single-tone geometric 'e' -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FFFFFF"
         android:strokeWidth="6.4"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M29.5,56.5 H51.5 C51.5,48.5 46.8,43.8 40.5,43.8 C34.0,43.8 29.5,48.8 29.5,56.2 C29.5,63.8 34.4,68.8 41.4,68.8 C45.8,68.8 49.0,67.0 50.8,64.4" />
+        android:pathData="M28.2,55.5 L48.8,55.5 A10.3,11.0 0 1 0 46.4,62.6" />
 
-    <!-- Clean single-tone geometric 'Z' -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FFFFFF"
         android:strokeWidth="6.4"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M58.5,40.0 H79.0 L58.5,68.2 H79.5" />
+        android:pathData="M56.2,40.8 L76.6,40.8 L56.2,66.6 L77.0,66.6" />
 </vector>

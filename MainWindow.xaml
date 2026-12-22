@@ -19,15 +19,16 @@
     </WindowChrome.WindowChrome>
 
     <Window.Resources>
-        <SolidColorBrush x:Key="WindowBgBrush" Color="#141413" />
-        <SolidColorBrush x:Key="TitleBarBgBrush" Color="#1E1E1C" />
-        <SolidColorBrush x:Key="TitleBarBorderBrush" Color="#2E2E2B" />
-        <SolidColorBrush x:Key="TitleBarFgBrush" Color="#F4F3EE" />
-        <SolidColorBrush x:Key="TitleBarMutedBrush" Color="#9A9891" />
-        <SolidColorBrush x:Key="TitleBarHoverBrush" Color="#2C2C29" />
-        <SolidColorBrush x:Key="TitleBarPressBrush" Color="#383834" />
-        <SolidColorBrush x:Key="TitleBarBadgeBgBrush" Color="#141413" />
-        <SolidColorBrush x:Key="TitleBarAccentBrush" Color="#FF521B" />
+        <!-- Default Warm Paper & Pine palette (dynamically updated on theme change) -->
+        <SolidColorBrush x:Key="WindowBgBrush" Color="#F6F4EF" />
+        <SolidColorBrush x:Key="TitleBarBgBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="TitleBarBorderBrush" Color="#E2DDD2" />
+        <SolidColorBrush x:Key="TitleBarFgBrush" Color="#1C1B18" />
+        <SolidColorBrush x:Key="TitleBarMutedBrush" Color="#6E6A60" />
+        <SolidColorBrush x:Key="TitleBarHoverBrush" Color="#F0EDE6" />
+        <SolidColorBrush x:Key="TitleBarPressBrush" Color="#E2DDD2" />
+        <SolidColorBrush x:Key="TitleBarBadgeBgBrush" Color="#F6F4EF" />
+        <SolidColorBrush x:Key="TitleBarAccentBrush" Color="#1F5E4B" />
         <SolidColorBrush x:Key="TitleBarAccentFgBrush" Color="#FFFFFF" />
 
         <!-- Standard Window Control Button Style -->
@@ -100,14 +101,29 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Brand Mark & Version -->
+                <!-- Standardized Geometric eZ Brand Mark & Version -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                    <Border Background="{DynamicResource TitleBarAccentBrush}" CornerRadius="5" Width="20" Height="20" Margin="0,0,8,0">
-                        <TextBlock Text="eZ" Foreground="{DynamicResource TitleBarAccentFgBrush}" FontWeight="ExtraBold" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border Background="{DynamicResource TitleBarBadgeBgBrush}" BorderBrush="{DynamicResource TitleBarBorderBrush}" BorderThickness="1" CornerRadius="5" Width="22" Height="22" Margin="0,0,8,0">
+                        <Viewbox Width="18" Height="18" Stretch="Uniform">
+                            <Canvas Width="108" Height="108">
+                                <Path Data="M 18.5,56.5 L 46.5,56.5 A 14,15 0 1 0 43.22,66.14"
+                                      Stroke="{DynamicResource TitleBarAccentBrush}"
+                                      StrokeThickness="9.2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" />
+                                <Path Data="M 56,36.5 L 83.5,36.5 L 56,71.5 L 84,71.5"
+                                      Stroke="{DynamicResource TitleBarFgBrush}"
+                                      StrokeThickness="9.2"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
                     </Border>
                     <TextBlock Text="EzShare" Foreground="{DynamicResource TitleBarFgBrush}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" />
                     <Border Background="{DynamicResource TitleBarBadgeBgBrush}" BorderBrush="{DynamicResource TitleBarBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="v3.1" Foreground="{DynamicResource TitleBarMutedBrush}" FontSize="10" FontWeight="SemiBold" FontFamily="Consolas" />
+                        <TextBlock Text="v3.2" Foreground="{DynamicResource TitleBarMutedBrush}" FontSize="10" FontWeight="SemiBold" FontFamily="Consolas" />
                     </Border>
                 </StackPanel>
 

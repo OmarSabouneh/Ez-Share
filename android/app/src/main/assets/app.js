@@ -98,7 +98,7 @@ const State = {
   receiverPairCode: '',
   localInfo: {
     deviceName: 'This Device',
-    version: '3.0.0',
+    version: '3.2.0',
     ip: '127.0.0.1',
     os: 'windows',
     networkName: '',
@@ -279,7 +279,12 @@ function renderThemeGallery() {
     card.innerHTML = `
       <div class="theme-preview" style="background:${t.bg}; border-bottom-color:${t.border};">
         <div class="theme-preview-bar">
-          <span class="theme-preview-logo" style="background:${t.primary}; color:${t.primaryText};">eZ</span>
+          <span class="theme-preview-logo" style="background:${t.surface}; border-color:${t.border};">
+            <svg class="ez-logo-svg" viewBox="0 0 108 108" fill="none">
+              <path d="M 18.5,56.5 L 46.5,56.5 A 14,15 0 1 0 43.22,66.14" stroke="${t.primary}" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M 56,36.5 L 83.5,36.5 L 56,71.5 L 84,71.5" stroke="${t.text}" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
           <div class="theme-preview-dots">
             <span style="background:${t.primary};"></span>
             <span style="background:${t.secondary};"></span>
@@ -371,8 +376,8 @@ function updateWindowsIconPreview() {
     tile.style.background = spec.surface;
     tile.style.borderColor = spec.border;
     tile.style.boxShadow = `inset 0 0 0 2px ${spec.bg}`;
-    eEl.style.color = spec.primary;
-    zEl.style.color = spec.text;
+    eEl.setAttribute('stroke', spec.primary);
+    zEl.setAttribute('stroke', spec.text);
   }
 }
 

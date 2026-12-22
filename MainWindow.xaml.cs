@@ -353,15 +353,11 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var currentExe = status.ExecutablePath;
-            var promptedExe = LoadConfigValue("FirewallPromptedExePath");
+            var alreadyPrompted = LoadConfigValue("FirewallAutoPrompted");
 
-            if (status.IsElevated || !string.Equals(promptedExe, currentExe, StringComparison.OrdinalIgnoreCase))
+            if (status.IsElevated || !string.Equals(alreadyPrompted, "true", StringComparison.OrdinalIgnoreCase))
             {
-                if (!string.IsNullOrWhiteSpace(currentExe))
-                {
-                    SaveConfigValue("FirewallPromptedExePath", currentExe);
-                }
+                SaveConfigValue("FirewallAutoPrompted", "true");
 
                 var (_, updatedStatus, _) = await FirewallService.EnsureFirewallRulesAsync();
                 Dispatcher.Invoke(() => DispatchJsEvent("firewall-status-updated", JsonSerializer.Serialize(updatedStatus)));
