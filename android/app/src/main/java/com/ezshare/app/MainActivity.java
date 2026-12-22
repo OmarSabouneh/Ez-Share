@@ -33,6 +33,7 @@ public class MainActivity extends AppCompatActivity {
     private DiscoveryService discoveryService;
     private TransferServer transferServer;
     private TransferClient transferClient;
+    private TrustedDeviceStore trustedDeviceStore;
 
     private final List<Uri> selectedFileUris = new ArrayList<>();
     private Uri selectedFolderUri;
@@ -108,6 +109,11 @@ public class MainActivity extends AppCompatActivity {
         );
 
         // Services
+        trustedDeviceStore = new TrustedDeviceStore(this);
+        trustedDeviceStore.setCallback(publicJson ->
+                dispatchJsEvent("trusted-devices-updated", publicJson)
+        );
+
         discoveryService = new DiscoveryService(this, devicesJson ->
                 dispatchJsEvent("devices-updated", devicesJson)
         );
@@ -137,9 +143,9 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onError(String message) {
-                dispatchJsEvent("error", "\"" + message + "\"");
+                dispatchJsEvent("error", JSONObject.quote(message));
             }
-        });
+        }, trustedDeviceStore, discoveryService.getDeviceId(), discoveryService.getDeviceName());
 
         transferClient = new TransferClient(this, new TransferClient.ClientCallback() {
             @Override
@@ -161,9 +167,11 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onError(String message) {
-                dispatchJsEvent("error", "\"" + message + "\"");
+                JSONObject obj = new JSONObject();
+                try { obj.put("reason", message); } catch (Exception ignored) {}
+                dispatchJsEvent("transfer-failed", obj.toString());
             }
-        });
+        }, trustedDeviceStore, discoveryService.getDeviceId());
 
         discoveryService.start();
 
@@ -257,8 +265,24 @@ public class MainActivity extends AppCompatActivity {
                             info.put("ip", DiscoveryService.getLocalIpAddress());
                             info.put("networkName", DiscoveryService.getActiveNetworkName());
                             info.put("networkType", DiscoveryService.getActiveNetworkName());
+                            info.put("trustedDevices", trustedDeviceStore.getAllPublicJsonArray());
                             info.put("os", "android");
                             resolvePendingJs(id, info.toString());
+                            break;
+
+                        case "getTrustedDevices":
+                            resolvePendingJs(id, trustedDeviceStore.getAllPublicJson());
+                            break;
+
+                        case "removeTrustedDevice":
+                            String remId = payload != null ? payload.replace("\"", "").trim() : "";
+                            boolean removed = trustedDeviceStore.remove(remId);
+                            resolvePendingJs(id, removed ? "true" : "false");
+                            break;
+
+                        case "clearTrustedDevices":
+                            trustedDeviceStore.clearAll();
+                            resolvePendingJs(id, "true");
                             break;
 
                         case "startDiscovery":
@@ -276,9 +300,22 @@ public class MainActivity extends AppCompatActivity {
                             JSONObject dev = p.getJSONObject("targetDevice");
                             String ip = dev.getString("ip");
                             int port = dev.getInt("port");
+                            String targetId = dev.optString("id", "");
+                            String targetName = dev.optString("name", "Device");
+                            String targetOs = dev.optString("os", "windows");
                             String pairCode = p.optString("pairCode", "");
+                            boolean rememberDevice = p.optBoolean("rememberDevice", false);
                             discoveryService.stopSearching();
-                            transferClient.sendFiles(ip, port, selectedFileUris, discoveryService.getDeviceName(), pairCode);
+                            transferClient.sendFiles(
+                                    ip,
+                                    port,
+                                    selectedFileUris,
+                                    discoveryService.getDeviceName(),
+                                    pairCode,
+                                    targetId,
+                                    targetName,
+                                    targetOs,
+                                    rememberDevice);
                             resolvePendingJs(id, "true");
                             break;
 

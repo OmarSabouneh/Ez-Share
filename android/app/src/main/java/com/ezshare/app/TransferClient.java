@@ -36,14 +36,18 @@ public class TransferClient {
 
     private final Context context;
     private final ClientCallback callback;
+    private final TrustedDeviceStore trustedDevices;
+    private final String senderId;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile boolean isCancelled = false;
     private String currentTargetIp;
     private int currentTargetPort;
 
-    public TransferClient(Context context, ClientCallback callback) {
+    public TransferClient(Context context, ClientCallback callback, TrustedDeviceStore trustedDevices, String senderId) {
         this.context = context;
         this.callback = callback;
+        this.trustedDevices = trustedDevices;
+        this.senderId = senderId;
     }
 
     public void cancel() {
@@ -59,7 +63,16 @@ public class TransferClient {
         }
     }
 
-    public void sendFiles(String targetIp, int targetPort, List<Uri> uris, String senderName, String pairCode) {
+    public void sendFiles(
+            String targetIp,
+            int targetPort,
+            List<Uri> uris,
+            String senderName,
+            String pairCode,
+            String targetDeviceId,
+            String targetDeviceName,
+            String targetDeviceOs,
+            boolean rememberDevice) {
         this.currentTargetIp = targetIp;
         this.currentTargetPort = targetPort;
         isCancelled = false;
@@ -74,9 +87,15 @@ public class TransferClient {
                     totalSizeBytes += item.size;
                 }
 
+                String savedToken = trustedDevices != null ? trustedDevices.getTokenFor(targetDeviceId) : null;
+                boolean usingSavedTrust = savedToken != null && !savedToken.isEmpty() && (pairCode == null || pairCode.trim().isEmpty());
+                String proposedToken = (!usingSavedTrust && rememberDevice) ? TrustedDeviceStore.generateTrustToken() : null;
+
                 // 1. Handshake
                 JSONObject handshake = new JSONObject();
                 handshake.put("senderName", senderName);
+                handshake.put("senderId", senderId);
+                handshake.put("senderOs", "android");
                 handshake.put("totalFiles", files.size());
                 handshake.put("totalSizeBytes", totalSizeBytes);
 
@@ -90,8 +109,58 @@ public class TransferClient {
                 }
                 handshake.put("files", fileArray);
                 handshake.put("pairCode", pairCode != null ? pairCode : "");
+                if (usingSavedTrust) {
+                    handshake.put("trustToken", savedToken);
+                }
+                handshake.put("rememberDevice", !usingSavedTrust && rememberDevice);
+                if (proposedToken != null) {
+                    handshake.put("proposedTrustToken", proposedToken);
+                }
 
-                postJson("http://" + targetIp + ":" + targetPort + "/api/transfer/handshake", handshake.toString());
+                HttpResult hsRes = postJsonWithBody("http://" + targetIp + ":" + targetPort + "/api/transfer/handshake", handshake.toString());
+                if (hsRes.code == 403) {
+                    boolean trustRevoked = false;
+                    String serverErr = null;
+                    try {
+                        JSONObject errObj = new JSONObject(hsRes.body);
+                        trustRevoked = errObj.optBoolean("trustRevoked", false);
+                        serverErr = errObj.optString("error", "");
+                    } catch (Exception ignored) {}
+
+                    if (trustRevoked || usingSavedTrust) {
+                        if (trustedDevices != null && targetDeviceId != null && !targetDeviceId.isEmpty()) {
+                            trustedDevices.remove(targetDeviceId);
+                        }
+                        throw new Exception("TRUST_REVOKED:" + ((serverErr != null && !serverErr.isEmpty())
+                                ? serverErr
+                                : "Saved device trust was removed on the receiving device. Please enter the 4-digit pairing code."));
+                    }
+                    throw new Exception((serverErr != null && !serverErr.isEmpty())
+                            ? serverErr
+                            : "Invalid 4-digit pairing code. Please verify the code shown on the receiving device.");
+                }
+                if (hsRes.code < 200 || hsRes.code >= 300) {
+                    throw new Exception("Handshake failed with status: " + hsRes.code);
+                }
+
+                // Persist mutual trust if confirmed by receiver
+                try {
+                    JSONObject okObj = new JSONObject(hsRes.body);
+                    boolean peerTrusted = okObj.optBoolean("trusted", false);
+                    String returnedToken = okObj.optString("trustToken", "");
+                    String peerId = okObj.optString("receiverId", targetDeviceId != null ? targetDeviceId : "");
+                    String peerName = okObj.optString("receiverName", targetDeviceName != null ? targetDeviceName : "Device");
+                    String peerOs = okObj.optString("receiverOs", targetDeviceOs != null ? targetDeviceOs : "windows");
+
+                    if (usingSavedTrust && trustedDevices != null) {
+                        trustedDevices.touchLastUsed(peerId, peerName);
+                    } else if (rememberDevice && peerTrusted && trustedDevices != null && !peerId.isEmpty()) {
+                        String finalToken = !returnedToken.isEmpty() ? returnedToken : (proposedToken != null ? proposedToken : "");
+                        if (!finalToken.isEmpty()) {
+                            trustedDevices.addOrUpdate(peerId, peerName, peerOs, finalToken);
+                        }
+                    }
+                } catch (Exception ignored) {}
 
                 // 2. Stream Files
                 long totalSentSoFar = 0;
@@ -213,7 +282,12 @@ public class TransferClient {
         return item;
     }
 
-    private void postJson(String urlStr, String json) throws Exception {
+    private static class HttpResult {
+        int code;
+        String body;
+    }
+
+    private HttpResult postJsonWithBody(String urlStr, String json) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(15000);
@@ -229,12 +303,32 @@ public class TransferClient {
             out.flush();
         }
 
-        int code = conn.getResponseCode();
-        if (code == 403) {
+        HttpResult res = new HttpResult();
+        res.code = conn.getResponseCode();
+        InputStream stream = (res.code >= 200 && res.code < 400) ? conn.getInputStream() : conn.getErrorStream();
+        if (stream != null) {
+            try (InputStream in = stream) {
+                byte[] buf = new byte[4096];
+                StringBuilder sb = new StringBuilder();
+                int r;
+                while ((r = in.read(buf)) != -1) {
+                    sb.append(new String(buf, 0, r, StandardCharsets.UTF_8));
+                }
+                res.body = sb.toString();
+            }
+        } else {
+            res.body = "";
+        }
+        return res;
+    }
+
+    private void postJson(String urlStr, String json) throws Exception {
+        HttpResult res = postJsonWithBody(urlStr, json);
+        if (res.code == 403) {
             throw new Exception("Invalid 4-digit pairing code. Please verify the code shown on the receiving device.");
         }
-        if (code < 200 || code >= 300) {
-            throw new Exception("HTTP request failed with status: " + code);
+        if (res.code < 200 || res.code >= 300) {
+            throw new Exception("HTTP request failed with status: " + res.code);
         }
     }
 }

@@ -31,9 +31,12 @@ if (window.AndroidHost && !window.ezshare) {
     selectDirectory: () => callAndroid('selectDirectory'),
     openFolder: (p) => callAndroid('openFolder', p),
     getLocalInfo: () => callAndroid('getLocalInfo'),
+    getTrustedDevices: () => callAndroid('getTrustedDevices'),
+    removeTrustedDevice: (deviceId) => callAndroid('removeTrustedDevice', deviceId),
+    clearTrustedDevices: () => callAndroid('clearTrustedDevices'),
     startDiscovery: () => callAndroid('startDiscovery'),
     stopDiscovery: () => callAndroid('stopDiscovery'),
-    sendFiles: (targetDevice, files, pairCode) => callAndroid('sendFiles', { targetDevice, files, pairCode }),
+    sendFiles: (targetDevice, files, pairCode, rememberDevice) => callAndroid('sendFiles', { targetDevice, files, pairCode, rememberDevice: !!rememberDevice }),
     cancelSend: () => callAndroid('cancelSend'),
     cancelTransfer: () => callAndroid('cancelTransfer'),
     startReceiver: (folder) => callAndroid('startReceiver', folder),
@@ -43,6 +46,10 @@ if (window.AndroidHost && !window.ezshare) {
     onDevicesUpdated: (cb) => {
       _listeners['devices-updated'] = _listeners['devices-updated'] || [];
       _listeners['devices-updated'].push(cb);
+    },
+    onTrustedDevicesUpdated: (cb) => {
+      _listeners['trusted-devices-updated'] = _listeners['trusted-devices-updated'] || [];
+      _listeners['trusted-devices-updated'].push(cb);
     },
     onTransferProgress: (cb) => {
       _listeners['transfer-progress'] = _listeners['transfer-progress'] || [];
@@ -93,6 +100,7 @@ const State = {
   updateStatus: null,
   updateDismissed: false,
   autoRestartCountdownTimer: null,
+  lastTargetDevice: null,
   transferSummary: null
 };
 
@@ -443,10 +451,10 @@ function formatShortDate(isoStr) {
 function updateSavedDevicesBadge() {
   const btn = document.getElementById('savedDevicesBtn');
   const countEl = document.getElementById('savedDevicesCount');
-  const isWindows = (State.localInfo.os || '').toLowerCase() === 'windows' && !!window.ezshare.getTrustedDevices;
+  const supportsSaved = !!window.ezshare.getTrustedDevices;
   if (!btn) return;
 
-  if (!isWindows) {
+  if (!supportsSaved) {
     btn.style.display = 'none';
     return;
   }
@@ -736,7 +744,7 @@ function promptPairCode(targetDevice) {
   input.value = '';
   if (error) error.style.display = 'none';
 
-  const canTrust = (State.localInfo.os || '').toLowerCase() === 'windows' && !!targetDevice.supportsTrust;
+  const canTrust = !!window.ezshare.getTrustedDevices && !!targetDevice.supportsTrust;
   if (rememberRow) {
     rememberRow.style.display = canTrust ? 'flex' : 'none';
   }
@@ -1144,6 +1152,7 @@ function renderDiscoveredDevices(devices) {
 
 // Initiate Transfer from Sender with 4-Digit Security Code (or Saved Trust Token)
 async function initiateTransferToDevice(targetDevice, pairCode, rememberDevice = false) {
+  State.lastTargetDevice = targetDevice;
   resetTransferUI();
   const transferTitle = document.getElementById('transferTitle');
   const transferTargetSub = document.getElementById('transferTargetSub');
@@ -1241,7 +1250,17 @@ function setupIPCListeners() {
   if (window.ezshare.onTransferFailed) {
     window.ezshare.onTransferFailed((data) => {
       const reason = (data && data.reason) ? data.reason : 'Transfer failed.';
-      if (String(reason).startsWith('TRUST_REVOKED:')) return;
+      if (String(reason).startsWith('TRUST_REVOKED:')) {
+        if ((State.localInfo.os || '').toLowerCase() === 'android') {
+          const cleanMsg = String(reason).replace('TRUST_REVOKED:', '').trim();
+          resetTransferUI();
+          switchView('viewSenderDiscovery');
+          showToast(cleanMsg || 'Saved trust was removed on receiver. Please enter the 4-digit code.', 'info');
+          renderDiscoveredDevices(State.discoveredDevices);
+          if (State.lastTargetDevice) promptPairCode(State.lastTargetDevice);
+        }
+        return;
+      }
       showToast(reason, 'error');
       resetTransferUI();
       if (State.mode === 'receiver') {

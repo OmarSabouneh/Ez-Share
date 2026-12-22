@@ -38,6 +38,9 @@ public class TransferServer {
 
     private final Context context;
     private final ServerCallback callback;
+    private final TrustedDeviceStore trustedDevices;
+    private final String receiverId;
+    private final String receiverName;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private ServerSocket serverSocket;
@@ -51,9 +54,12 @@ public class TransferServer {
     private long sessionStartTime = 0;
     private int port = DEFAULT_PORT;
 
-    public TransferServer(Context context, ServerCallback callback) {
+    public TransferServer(Context context, ServerCallback callback, TrustedDeviceStore trustedDevices, String receiverId, String receiverName) {
         this.context = context;
         this.callback = callback;
+        this.trustedDevices = trustedDevices;
+        this.receiverId = receiverId;
+        this.receiverName = receiverName;
     }
 
     public synchronized int start(String destinationFolder, int preferredPort) {
@@ -164,12 +170,45 @@ public class TransferServer {
                 String bodyStr = new String(body, StandardCharsets.UTF_8);
                 currentSession = new JSONObject(bodyStr);
 
-                // Verify 4-digit pairing code
+                String senderId = currentSession.optString("senderId", "").trim();
+                String senderName = currentSession.optString("senderName", "Remote Device").trim();
+                String senderOs = currentSession.optString("senderOs", "windows").trim();
+                String senderToken = currentSession.optString("trustToken", "").trim();
                 String senderCode = currentSession.optString("pairCode", "").trim();
-                if (this.pairCode != null && !this.pairCode.isEmpty() && !this.pairCode.equals(senderCode)) {
-                    currentSession = null;
-                    sendHttpResponse(out, 403, "Forbidden", "application/json", "{\"accepted\":false,\"error\":\"Invalid 4-digit pairing code.\"}");
-                    return;
+                boolean rememberDevice = currentSession.optBoolean("rememberDevice", false);
+                String proposedToken = currentSession.optString("proposedTrustToken", "").trim();
+
+                boolean authenticatedByTrust = false;
+                boolean savedNewTrust = false;
+                String confirmedTrustToken = null;
+
+                // 1. Check saved trust token first
+                if (trustedDevices != null && !senderId.isEmpty() && !senderToken.isEmpty()) {
+                    if (trustedDevices.validateToken(senderId, senderToken, senderName, senderOs)) {
+                        authenticatedByTrust = true;
+                    } else if (senderCode.isEmpty()) {
+                        currentSession = null;
+                        sendHttpResponse(out, 403, "Forbidden", "application/json",
+                                "{\"accepted\":false,\"trustRevoked\":true,\"error\":\"Saved device trust was removed on this receiver. Please enter the 4-digit pairing code.\"}");
+                        return;
+                    }
+                }
+
+                // 2. Fallback to 4-digit pairing code (backward compatible with v1.2-v2.0)
+                if (!authenticatedByTrust) {
+                    if (this.pairCode != null && !this.pairCode.isEmpty() && !this.pairCode.equals(senderCode)) {
+                        currentSession = null;
+                        sendHttpResponse(out, 403, "Forbidden", "application/json", "{\"accepted\":false,\"error\":\"Invalid 4-digit pairing code.\"}");
+                        return;
+                    }
+
+                    if (trustedDevices != null && rememberDevice && !senderId.isEmpty()) {
+                        confirmedTrustToken = proposedToken.length() >= 16
+                                ? proposedToken
+                                : TrustedDeviceStore.generateTrustToken();
+                        trustedDevices.addOrUpdate(senderId, senderName, senderOs.isEmpty() ? "windows" : senderOs, confirmedTrustToken);
+                        savedNewTrust = true;
+                    }
                 }
 
                 totalBytesReceived = 0;
@@ -177,7 +216,17 @@ public class TransferServer {
 
                 mainHandler.post(() -> callback.onTransferRequested(bodyStr));
 
-                sendHttpResponse(out, 200, "OK", "application/json", "{\"accepted\":true,\"status\":\"ready\"}");
+                JSONObject resp = new JSONObject();
+                resp.put("accepted", true);
+                resp.put("status", "ready");
+                resp.put("trusted", authenticatedByTrust || savedNewTrust);
+                if (confirmedTrustToken != null) {
+                    resp.put("trustToken", confirmedTrustToken);
+                }
+                resp.put("receiverId", receiverId);
+                resp.put("receiverName", receiverName);
+                resp.put("receiverOs", "android");
+                sendHttpResponse(out, 200, "OK", "application/json", resp.toString());
                 return;
             }
 

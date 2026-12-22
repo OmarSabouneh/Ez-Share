@@ -24,6 +24,16 @@
       </div>
 
       <div class="header-status-group">
+        <button class="saved-devices-badge" id="savedDevicesBtn" style="display: none;" title="Manage remembered trusted devices">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <polyline points="16 11 18 13 22 9"></polyline>
+          </svg>
+          <span>Saved</span>
+          <span class="saved-count-pill" id="savedDevicesCount" style="display: none;">0</span>
+        </button>
+
         <button class="firewall-badge" id="firewallBadge" style="display: none;" title="Windows Firewall status for local transfers">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
@@ -40,6 +50,23 @@
         </button>
       </div>
     </header>
+
+    <!-- Auto-Update Banner (Windows) -->
+    <div id="updateBanner" class="update-banner" style="display: none;">
+      <div class="update-banner-left">
+        <span class="update-banner-dot"></span>
+        <div class="update-banner-copy">
+          <span id="updateBannerText">A new EzShare update is available.</span>
+          <div id="updateProgressTrack" class="update-progress-track" style="display: none;">
+            <div id="updateProgressFill" class="update-progress-fill" style="width: 0%;"></div>
+          </div>
+        </div>
+      </div>
+      <div class="update-banner-actions">
+        <button class="update-primary-btn" id="btnUpdateAction">Update Now</button>
+        <button class="update-dismiss-btn" id="btnUpdateDismiss">Later</button>
+      </div>
+    </div>
 
     <!-- Main Content Area -->
     <main class="content-viewport">
@@ -284,6 +311,10 @@
       <div class="pair-input-container">
         <input type="text" id="pairCodeInput" class="pair-code-input" maxlength="4" placeholder="••••" autocomplete="off" inputmode="numeric" />
       </div>
+      <label class="remember-device-row" id="rememberDeviceRow" style="display: none;">
+        <input type="checkbox" id="chkRememberDevice" checked />
+        <span>Remember this device (skip code next time)</span>
+      </label>
       <div id="pairCodeError" class="pair-code-error" style="display: none;">Incorrect 4-digit code. Please verify and try again.</div>
 
       <div class="modal-button-row">
@@ -330,6 +361,40 @@
         </div>
         <p class="fw-desc-text" id="modalFirewallDesc">Allows UDP 53317 (Discovery) and TCP 53318-53327 (Transfer) on your local network subnet only.</p>
         <button class="primary-btn fw-apply-btn" id="btnApplyFirewallModal">Add / Repair Local Firewall Exception</button>
+      </div>
+
+      <div class="net-section updates-section">
+        <div class="net-section-head">
+          <span class="net-section-label">GitHub Auto-Update (<span id="modalAppVersion">v2.1.0</span>)</span>
+          <label class="auto-update-toggle">
+            <input type="checkbox" id="chkAutoUpdate" checked />
+            <span>Auto-update</span>
+          </label>
+        </div>
+        <p class="fw-desc-text" id="modalUpdateStatusText">Automatically checks GitHub Releases for new Windows versions.</p>
+        <button class="secondary-btn fw-apply-btn" id="btnCheckUpdatesModal">Check for Updates</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Saved / Trusted Devices Modal (Windows) -->
+  <div id="trustedDevicesModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card network-modal-card">
+      <div class="network-modal-header">
+        <div class="network-modal-title-wrap">
+          <h3>Saved Devices</h3>
+          <p>Trusted devices can send and receive files without entering a 4-digit code</p>
+        </div>
+        <button class="modal-close-icon-btn" id="btnCloseTrustedModal" title="Close">&times;</button>
+      </div>
+
+      <div id="trustedDevicesList" class="trusted-devices-list">
+        <!-- Populated dynamically -->
+      </div>
+
+      <div class="trusted-modal-footer">
+        <button class="danger-btn" id="btnClearAllTrusted" style="display: none;">Remove All</button>
+        <button class="secondary-btn" id="btnDoneTrustedModal">Done</button>
       </div>
     </div>
   </div>

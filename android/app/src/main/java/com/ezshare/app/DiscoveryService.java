@@ -55,14 +55,30 @@ public class DiscoveryService {
         public String os;
         public String ip;
         public int port;
+        public boolean supportsTrust;
         public long lastSeen;
     }
 
     public DiscoveryService(Context context, DiscoveryCallback callback) {
         this.context = context;
         this.callback = callback;
-        this.deviceId = "android_" + Build.MODEL.replaceAll("\\s+", "_") + "_" + UUID.randomUUID().toString().substring(0, 6);
+        this.deviceId = loadOrCreatePersistentDeviceId(context);
         this.deviceName = Build.MANUFACTURER + " " + Build.MODEL;
+    }
+
+    private static String loadOrCreatePersistentDeviceId(Context ctx) {
+        try {
+            android.content.SharedPreferences prefs = ctx.getSharedPreferences("ezshare_prefs", Context.MODE_PRIVATE);
+            String saved = prefs.getString("persistent_device_id", "");
+            if (saved != null && !saved.isEmpty()) {
+                return saved;
+            }
+            String created = "android_" + Build.MODEL.replaceAll("\\s+", "_") + "_" + UUID.randomUUID().toString().substring(0, 8);
+            prefs.edit().putString("persistent_device_id", created).apply();
+            return created;
+        } catch (Exception ignored) {
+            return "android_" + Build.MODEL.replaceAll("\\s+", "_") + "_" + UUID.randomUUID().toString().substring(0, 8);
+        }
     }
 
     public String getDeviceId() { return deviceId; }
@@ -178,6 +194,7 @@ public class DiscoveryService {
                 dev.put("os", "android");
                 dev.put("ip", getLocalIpAddress());
                 dev.put("port", receiverPort);
+                dev.put("supportsTrust", true);
 
                 JSONObject reply = new JSONObject();
                 reply.put("protocol", PROTOCOL_TAG);
@@ -203,6 +220,7 @@ public class DiscoveryService {
                         // Always use the physical network packet source address for 100% reliable LAN connection
                         info.ip = senderIp.getHostAddress();
                         info.port = dev.optInt("port", 53318);
+                        info.supportsTrust = dev.optBoolean("supportsTrust", false);
                         info.lastSeen = System.currentTimeMillis();
 
                         discoveredDevices.put(id, info);
@@ -246,6 +264,7 @@ public class DiscoveryService {
                 o.put("os", info.os);
                 o.put("ip", info.ip);
                 o.put("port", info.port);
+                o.put("supportsTrust", info.supportsTrust);
                 array.put(o);
             }
             final String json = array.toString();
