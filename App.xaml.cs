@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Threading;
+using EzShare.Services;
 
 namespace EzShare;
 
@@ -11,6 +13,18 @@ public partial class App : Application
     {
         DispatcherUnhandledException += App_DispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
+    }
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        if (e.Args.Any(a => string.Equals(a, FirewallService.ConfigureFirewallArg, StringComparison.OrdinalIgnoreCase)))
+        {
+            bool ok = FirewallService.ConfigureFirewallRules();
+            Environment.Exit(ok ? 0 : 1);
+            return;
+        }
+
+        base.OnStartup(e);
     }
 
     private void App_DispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

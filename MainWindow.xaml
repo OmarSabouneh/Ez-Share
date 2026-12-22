@@ -93,7 +93,7 @@
                 <Image x:Name="TitleBarIcon" Width="18" Height="18" Margin="0,0,9,0" RenderOptions.BitmapScalingMode="HighQuality" />
                 <TextBlock Text="EzShare" Foreground="#F1F5F9" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
                 <Border Background="#1E293B" CornerRadius="4" Padding="6,1" Margin="9,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="v1.2" Foreground="#94A3B8" FontSize="10" FontWeight="Bold" />
+                    <TextBlock Text="v1.3" Foreground="#94A3B8" FontSize="10" FontWeight="Bold" />
                 </Border>
             </StackPanel>
 

@@ -255,6 +255,8 @@ public class MainActivity extends AppCompatActivity {
                             info.put("deviceId", discoveryService.getDeviceId());
                             info.put("deviceName", discoveryService.getDeviceName());
                             info.put("ip", DiscoveryService.getLocalIpAddress());
+                            info.put("networkName", DiscoveryService.getActiveNetworkName());
+                            info.put("networkType", DiscoveryService.getActiveNetworkName());
                             info.put("os", "android");
                             resolvePendingJs(id, info.toString());
                             break;

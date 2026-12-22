@@ -253,21 +253,79 @@ public class DiscoveryService {
         } catch (Exception ignored) {}
     }
 
+    private static boolean isIgnoredInterface(NetworkInterface intf) {
+        String name = (intf.getName() != null ? intf.getName() : "").toLowerCase();
+        String display = (intf.getDisplayName() != null ? intf.getDisplayName() : "").toLowerCase();
+        String combined = name + " " + display;
+        return combined.contains("tun") ||
+               combined.contains("tap") ||
+               combined.contains("ppp") ||
+               combined.contains("vpn") ||
+               combined.contains("wg") ||
+               combined.contains("wireguard") ||
+               combined.contains("tailscale") ||
+               combined.contains("zerotier") ||
+               combined.contains("hamachi") ||
+               combined.contains("radmin") ||
+               combined.contains("rmnet") ||
+               combined.contains("dummy") ||
+               combined.contains("p2p");
+    }
+
+    private static boolean isIgnoredIpv4(InetAddress addr) {
+        byte[] b = addr.getAddress();
+        if (b == null || b.length != 4) return true;
+        int b0 = b[0] & 0xFF;
+        int b1 = b[1] & 0xFF;
+        if (b0 == 127) return true; // Loopback
+        if (b0 == 169 && b1 == 254) return true; // APIPA
+        if (b0 == 25 || b0 == 26) return true; // Hamachi / Radmin VPN
+        if (b0 == 100 && (b1 & 0xC0) == 64) return true; // Tailscale / CGNAT
+        return false;
+    }
+
     public static String getLocalIpAddress() {
+        String fallbackIp = null;
         try {
             for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements();) {
                 NetworkInterface intf = en.nextElement();
-                if (!intf.isUp() || intf.isLoopback()) continue;
+                if (!intf.isUp() || intf.isLoopback() || isIgnoredInterface(intf)) continue;
+
+                String ifName = intf.getName() != null ? intf.getName().toLowerCase() : "";
+                boolean isWifiOrEth = ifName.startsWith("wlan") || ifName.startsWith("eth") || ifName.startsWith("ap");
 
                 for (Enumeration<InetAddress> enumIp = intf.getInetAddresses(); enumIp.hasMoreElements();) {
                     InetAddress addr = enumIp.nextElement();
-                    if (!addr.isLoopbackAddress() && addr.getAddress().length == 4) {
-                        return addr.getHostAddress();
+                    if (!addr.isLoopbackAddress() && addr.getAddress().length == 4 && !isIgnoredIpv4(addr)) {
+                        if (isWifiOrEth) {
+                            return addr.getHostAddress();
+                        }
+                        if (fallbackIp == null) {
+                            fallbackIp = addr.getHostAddress();
+                        }
                     }
                 }
             }
         } catch (Exception ignored) {}
-        return "127.0.0.1";
+        return fallbackIp != null ? fallbackIp : "127.0.0.1";
+    }
+
+    public static String getActiveNetworkName() {
+        try {
+            for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements();) {
+                NetworkInterface intf = en.nextElement();
+                if (!intf.isUp() || intf.isLoopback() || isIgnoredInterface(intf)) continue;
+                String ifName = intf.getName() != null ? intf.getName().toLowerCase() : "";
+                for (Enumeration<InetAddress> enumIp = intf.getInetAddresses(); enumIp.hasMoreElements();) {
+                    InetAddress addr = enumIp.nextElement();
+                    if (!addr.isLoopbackAddress() && addr.getAddress().length == 4 && !isIgnoredIpv4(addr)) {
+                        if (ifName.startsWith("wlan") || ifName.startsWith("ap")) return "Wi-Fi";
+                        if (ifName.startsWith("eth")) return "Ethernet";
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "Wi-Fi";
     }
 
     private List<InetAddress> getBroadcastAddresses() {
@@ -276,11 +334,14 @@ public class DiscoveryService {
             list.add(InetAddress.getByName("255.255.255.255"));
             for (Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces(); en.hasMoreElements();) {
                 NetworkInterface intf = en.nextElement();
-                if (!intf.isUp() || intf.isLoopback()) continue;
+                if (!intf.isUp() || intf.isLoopback() || isIgnoredInterface(intf)) continue;
 
                 for (InterfaceAddress ifa : intf.getInterfaceAddresses()) {
+                    InetAddress addr = ifa.getAddress();
                     InetAddress bcast = ifa.getBroadcast();
-                    if (bcast != null) list.add(bcast);
+                    if (addr != null && bcast != null && !isIgnoredIpv4(addr)) {
+                        list.add(bcast);
+                    }
                 }
             }
         } catch (Exception ignored) {}

@@ -77,10 +77,17 @@ const State = {
   stagedFiles: [],
   discoveredDevices: [],
   receiverFolder: null,
+  receiverPort: 53318,
   localInfo: {
     deviceName: 'Windows Device',
-    ip: '127.0.0.1'
+    ip: '127.0.0.1',
+    os: 'windows',
+    networkName: '',
+    networkType: '',
+    networkDescription: ''
   },
+  networkStatus: null,
+  firewallStatus: null,
   transferSummary: null
 };
 
@@ -154,14 +161,271 @@ function switchView(targetViewId) {
   }
 }
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function updateNetworkBadgeUI() {
+  const networkIpText = document.getElementById('networkIpText');
+  const networkBadge = document.getElementById('networkBadge');
+  const statusDot = document.getElementById('networkStatusDot');
+  const chevron = document.getElementById('networkChevron');
+  const receiverNetText = document.getElementById('receiverNetworkText');
+
+  const isWindows = (State.localInfo.os || '').toLowerCase() === 'windows' && !!window.ezshare.getNetworkStatus;
+  if (chevron) {
+    chevron.style.display = isWindows ? 'inline-block' : 'none';
+  }
+  if (networkBadge) {
+    networkBadge.classList.toggle('interactive', isWindows);
+  }
+
+  const active = State.networkStatus && State.networkStatus.activeAdapter;
+  const ip = (active && active.ip) ? active.ip : (State.localInfo.ip || '127.0.0.1');
+  const netLabel = (active && (active.name || active.type))
+    ? (active.name || active.type)
+    : (State.localInfo.networkName || State.localInfo.networkType || '');
+  const netDesc = (active && active.description)
+    ? active.description
+    : (State.localInfo.networkDescription || '');
+
+  const hasValidLan = ip && ip !== '127.0.0.1';
+
+  if (statusDot) {
+    statusDot.classList.toggle('warn', !hasValidLan);
+  }
+
+  if (networkIpText) {
+    if (!hasValidLan) {
+      networkIpText.textContent = 'No Local LAN';
+    } else if (netLabel) {
+      networkIpText.textContent = `${netLabel} • ${ip}`;
+    } else {
+      networkIpText.textContent = `${State.localInfo.deviceName} (${ip})`;
+    }
+  }
+
+  if (networkBadge) {
+    const tooltipParts = [];
+    if (State.localInfo.deviceName) tooltipParts.push(`Device: ${State.localInfo.deviceName}`);
+    if (netLabel) tooltipParts.push(`Network: ${netLabel}`);
+    if (netDesc) tooltipParts.push(`Adapter: ${netDesc}`);
+    if (hasValidLan) tooltipParts.push(`IP: ${ip}`);
+    if (isWindows) tooltipParts.push('Click to inspect networks & firewall');
+    networkBadge.title = tooltipParts.join(' | ');
+  }
+
+  if (receiverNetText) {
+    if (!hasValidLan) {
+      receiverNetText.textContent = 'No local LAN detected — connect to Wi-Fi or Ethernet';
+    } else {
+      const label = netLabel ? `${netLabel} • ` : '';
+      receiverNetText.textContent = `${label}${ip}:${State.receiverPort || 53318}`;
+    }
+  }
+}
+
+function updateFirewallUI(fwStatus) {
+  State.firewallStatus = fwStatus;
+  const badge = document.getElementById('firewallBadge');
+  const badgeText = document.getElementById('firewallBadgeText');
+  const modalPill = document.getElementById('modalFirewallPill');
+  const modalDesc = document.getElementById('modalFirewallDesc');
+  const applyBtn = document.getElementById('btnApplyFirewallModal');
+
+  const isWindows = (State.localInfo.os || '').toLowerCase() === 'windows' && !!window.ezshare.configureFirewall;
+  if (!isWindows || !fwStatus) {
+    if (badge) badge.style.display = 'none';
+    return;
+  }
+
+  if (badge) {
+    badge.style.display = 'inline-flex';
+    badge.classList.toggle('fw-ok', !!fwStatus.isConfigured);
+    badge.classList.toggle('fw-warn', !fwStatus.isConfigured);
+    badge.title = fwStatus.message || 'Windows Firewall status';
+  }
+
+  if (badgeText) {
+    badgeText.textContent = fwStatus.isConfigured ? 'Firewall OK' : 'Allow Firewall';
+  }
+
+  if (modalPill) {
+    modalPill.textContent = fwStatus.isConfigured ? 'Active' : (fwStatus.hasBlockingRule ? 'Blocked' : 'Not Configured');
+    modalPill.className = `fw-pill-inline ${fwStatus.isConfigured ? 'ok' : 'warn'}`;
+  }
+
+  if (modalDesc) {
+    modalDesc.textContent = fwStatus.message || 'Allows UDP 53317 (Discovery) and TCP 53318-53327 (Transfer) on your local network subnet only.';
+  }
+
+  if (applyBtn) {
+    applyBtn.textContent = fwStatus.isConfigured ? 'Re-apply Local Firewall Rules' : 'Add Local Firewall Exception';
+  }
+}
+
+function renderNetworkModal() {
+  const availList = document.getElementById('availableAdaptersList');
+  const ignoredList = document.getElementById('ignoredAdaptersList');
+  if (!availList || !ignoredList) return;
+
+  const status = State.networkStatus || { availableAdapters: [], ignoredAdapters: [] };
+  const available = status.availableAdapters || [];
+  const ignored = status.ignoredAdapters || [];
+
+  if (available.length === 0) {
+    availList.innerHTML = `<div class="adapter-empty">No active physical LAN (Wi-Fi / Ethernet) adapter found. Please check your local network connection.</div>`;
+  } else {
+    availList.innerHTML = '';
+    available.forEach(adapter => {
+      const item = document.createElement('div');
+      item.className = `adapter-item ${adapter.isSelected ? 'selected' : ''}`;
+      const tags = [];
+      if (adapter.isDefaultRoute) tags.push('<span class="adapter-tag primary">Primary Route</span>');
+      if (adapter.type) tags.push(`<span class="adapter-tag">${escapeHtml(adapter.type)}</span>`);
+
+      item.innerHTML = `
+        <div class="adapter-item-main">
+          <div class="adapter-item-top">
+            <span class="adapter-name">${escapeHtml(adapter.name)}</span>
+            <div class="adapter-tags">${tags.join('')}</div>
+          </div>
+          <div class="adapter-desc">${escapeHtml(adapter.description)}</div>
+          <div class="adapter-ip-row">IP: <strong>${escapeHtml(adapter.ip)}</strong> &bull; Broadcast: ${escapeHtml(adapter.broadcastIp)}</div>
+        </div>
+        <div class="adapter-radio">${adapter.isSelected ? '✓ Active' : 'Use'}</div>
+      `;
+
+      item.addEventListener('click', async () => {
+        if (!window.ezshare.selectNetworkAdapter) return;
+        try {
+          const updated = await window.ezshare.selectNetworkAdapter(adapter.id);
+          if (updated) {
+            State.networkStatus = updated;
+            if (updated.activeAdapter) {
+              State.localInfo.ip = updated.activeAdapter.ip;
+              State.localInfo.networkName = updated.activeAdapter.name;
+              State.localInfo.networkType = updated.activeAdapter.type;
+              State.localInfo.networkDescription = updated.activeAdapter.description;
+            }
+            updateNetworkBadgeUI();
+            renderNetworkModal();
+            showToast(`Switched active network to ${adapter.name} (${adapter.ip})`, 'success');
+          }
+        } catch (err) {
+          showToast(`Failed to switch network: ${err.message}`, 'error');
+        }
+      });
+
+      availList.appendChild(item);
+    });
+  }
+
+  if (ignored.length === 0) {
+    ignoredList.innerHTML = `<div class="ignored-empty">No active VPN or virtual adapters detected (Hamachi, Radmin VPN, WireGuard, WSL, etc. are automatically filtered out).</div>`;
+  } else {
+    ignoredList.innerHTML = '';
+    ignored.forEach(ig => {
+      const row = document.createElement('div');
+      row.className = 'ignored-item';
+      row.innerHTML = `
+        <div class="ignored-item-left">
+          <span class="ignored-name">${escapeHtml(ig.name)}</span>
+          <span class="ignored-desc">${escapeHtml(ig.description)} (${escapeHtml(ig.ip)})</span>
+        </div>
+        <span class="ignored-reason">${escapeHtml(ig.reason)}</span>
+      `;
+      ignoredList.appendChild(row);
+    });
+  }
+
+  updateFirewallUI(State.firewallStatus);
+}
+
+async function openNetworkModal() {
+  if ((State.localInfo.os || '').toLowerCase() !== 'windows' || !window.ezshare.getNetworkStatus) return;
+  const modal = document.getElementById('networkModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  await refreshNetworkAndFirewallState();
+}
+
+function closeNetworkModal() {
+  const modal = document.getElementById('networkModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function refreshNetworkAndFirewallState() {
+  try {
+    if (window.ezshare.getNetworkStatus) {
+      const netStatus = await window.ezshare.getNetworkStatus();
+      if (netStatus) {
+        State.networkStatus = netStatus;
+        if (netStatus.activeAdapter) {
+          State.localInfo.ip = netStatus.activeAdapter.ip;
+          State.localInfo.networkName = netStatus.activeAdapter.name;
+          State.localInfo.networkType = netStatus.activeAdapter.type;
+          State.localInfo.networkDescription = netStatus.activeAdapter.description;
+        } else {
+          State.localInfo.ip = '127.0.0.1';
+          State.localInfo.networkName = '';
+        }
+      }
+    }
+    if (window.ezshare.getFirewallStatus) {
+      const fw = await window.ezshare.getFirewallStatus();
+      if (fw) State.firewallStatus = fw;
+    }
+    updateNetworkBadgeUI();
+    renderNetworkModal();
+  } catch (err) {
+    console.error('Failed to refresh network/firewall status:', err);
+  }
+}
+
+async function triggerFirewallConfiguration() {
+  if (!window.ezshare.configureFirewall) return;
+  const applyBtn = document.getElementById('btnApplyFirewallModal');
+  if (applyBtn) {
+    applyBtn.disabled = true;
+    applyBtn.textContent = 'Applying Firewall Rules...';
+  }
+  try {
+    const res = await window.ezshare.configureFirewall();
+    if (res && res.status) {
+      updateFirewallUI(res.status);
+    }
+    if (res && res.success) {
+      showToast('Windows Firewall exceptions added for local transfers!', 'success');
+    } else {
+      showToast((res && res.error) ? res.error : 'Could not update Windows Firewall rules.', 'error');
+    }
+  } catch (err) {
+    showToast(`Firewall update failed: ${err.message}`, 'error');
+  } finally {
+    if (applyBtn) {
+      applyBtn.disabled = false;
+      updateFirewallUI(State.firewallStatus);
+    }
+  }
+}
+
 // Initialize App
 async function initApp() {
   try {
     State.localInfo = await window.ezshare.getLocalInfo();
-    const networkIpText = document.getElementById('networkIpText');
-    if (networkIpText) {
-      networkIpText.textContent = `${State.localInfo.deviceName} (${State.localInfo.ip})`;
+    if (State.localInfo.networkStatus) {
+      State.networkStatus = State.localInfo.networkStatus;
     }
+    if (State.localInfo.firewallStatus) {
+      State.firewallStatus = State.localInfo.firewallStatus;
+    }
+    updateNetworkBadgeUI();
+    updateFirewallUI(State.firewallStatus);
   } catch (err) {
     console.error('Failed to get local info:', err);
   }
@@ -354,6 +618,36 @@ function setupEventListeners() {
       }
     });
   }
+
+  // 9. Network & Firewall Inspector Actions
+  document.getElementById('networkBadge')?.addEventListener('click', () => {
+    openNetworkModal();
+  });
+
+  document.getElementById('firewallBadge')?.addEventListener('click', () => {
+    if (State.firewallStatus && !State.firewallStatus.isConfigured) {
+      triggerFirewallConfiguration();
+    } else {
+      openNetworkModal();
+    }
+  });
+
+  document.getElementById('btnCloseNetworkModal')?.addEventListener('click', closeNetworkModal);
+
+  document.getElementById('networkModal')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'networkModal') {
+      closeNetworkModal();
+    }
+  });
+
+  document.getElementById('btnRefreshNetworks')?.addEventListener('click', async () => {
+    await refreshNetworkAndFirewallState();
+    showToast('Network interfaces refreshed.', 'info');
+  });
+
+  document.getElementById('btnApplyFirewallModal')?.addEventListener('click', () => {
+    triggerFirewallConfiguration();
+  });
 }
 
 // Start Receiver Engine
@@ -362,10 +656,12 @@ async function startReceiving(folder) {
     const res = await window.ezshare.startReceiver(folder || "");
     if (res && res.destinationFolder) {
       State.receiverFolder = res.destinationFolder;
+      State.receiverPort = res.port || 53318;
       const nameEl = document.getElementById('receiverDeviceNameText');
       const pathEl = document.getElementById('receiverSavePathText');
       if (nameEl) nameEl.textContent = State.localInfo.deviceName;
       if (pathEl) pathEl.textContent = res.destinationFolder;
+      updateNetworkBadgeUI();
 
       // Update 4-digit code display
       if (res.pairCode) {
@@ -642,6 +938,35 @@ function setupIPCListeners() {
   window.ezshare.onError((err) => {
     showToast(`Error: ${err}`, 'error');
   });
+
+  // Live network interface updates (Windows)
+  if (window.ezshare.onNetworkStatusUpdated) {
+    window.ezshare.onNetworkStatusUpdated((netStatus) => {
+      if (!netStatus) return;
+      State.networkStatus = netStatus;
+      if (netStatus.activeAdapter) {
+        State.localInfo.ip = netStatus.activeAdapter.ip;
+        State.localInfo.networkName = netStatus.activeAdapter.name;
+        State.localInfo.networkType = netStatus.activeAdapter.type;
+        State.localInfo.networkDescription = netStatus.activeAdapter.description;
+      } else {
+        State.localInfo.ip = '127.0.0.1';
+        State.localInfo.networkName = '';
+      }
+      updateNetworkBadgeUI();
+      const modal = document.getElementById('networkModal');
+      if (modal && modal.style.display === 'flex') {
+        renderNetworkModal();
+      }
+    });
+  }
+
+  // Live firewall status updates (Windows)
+  if (window.ezshare.onFirewallStatusUpdated) {
+    window.ezshare.onFirewallStatusUpdated((fwStatus) => {
+      updateFirewallUI(fwStatus);
+    });
+  }
 }
 
 // Start app on DOM load

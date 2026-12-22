@@ -23,9 +23,21 @@
         </div>
       </div>
 
-      <div class="network-badge" id="networkBadge">
-        <span class="pulse-dot"></span>
-        <span id="networkIpText">Detecting LAN...</span>
+      <div class="header-status-group">
+        <button class="firewall-badge" id="firewallBadge" style="display: none;" title="Windows Firewall status for local transfers">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          </svg>
+          <span id="firewallBadgeText">Firewall</span>
+        </button>
+
+        <button class="network-badge" id="networkBadge" title="Click to inspect active network and ignored VPNs">
+          <span class="pulse-dot" id="networkStatusDot"></span>
+          <span id="networkIpText">Detecting LAN...</span>
+          <svg class="network-chevron" id="networkChevron" style="display: none;" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -155,6 +167,7 @@
           <div class="beacon-status-text">
             <h3 id="receiverDeviceNameText">This Device</h3>
             <span class="badge-online">Active Beacon &bull; Visible</span>
+            <div class="receiver-network-pill" id="receiverNetworkText">Detecting network...</div>
           </div>
 
           <!-- 4-Digit Pairing Code Display -->
@@ -276,6 +289,47 @@
       <div class="modal-button-row">
         <button class="secondary-btn" id="btnCancelPairModal">Cancel</button>
         <button class="primary-btn" id="btnConfirmPairCode">Connect &amp; Send &rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Network & Firewall Inspector Modal (Windows) -->
+  <div id="networkModal" class="modal-backdrop" style="display: none;">
+    <div class="modal-card network-modal-card">
+      <div class="network-modal-header">
+        <div class="network-modal-title-wrap">
+          <h3>Network &amp; Firewall</h3>
+          <p>Real LAN interface detection (VPNs &amp; virtual adapters excluded)</p>
+        </div>
+        <button class="modal-close-icon-btn" id="btnCloseNetworkModal" title="Close">&times;</button>
+      </div>
+
+      <div class="net-section">
+        <div class="net-section-head">
+          <span class="net-section-label">Active Local Network</span>
+          <button class="tiny-action-btn" id="btnRefreshNetworks">Refresh</button>
+        </div>
+        <div id="availableAdaptersList" class="adapter-list">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <div class="net-section">
+        <div class="net-section-head">
+          <span class="net-section-label">Ignored VPN &amp; Virtual Networks</span>
+        </div>
+        <div id="ignoredAdaptersList" class="ignored-adapter-list">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <div class="net-section firewall-section">
+        <div class="net-section-head">
+          <span class="net-section-label">Windows Firewall (Local Subnet Only)</span>
+          <span id="modalFirewallPill" class="fw-pill-inline">Checking...</span>
+        </div>
+        <p class="fw-desc-text" id="modalFirewallDesc">Allows UDP 53317 (Discovery) and TCP 53318-53327 (Transfer) on your local network subnet only.</p>
+        <button class="primary-btn fw-apply-btn" id="btnApplyFirewallModal">Add / Repair Local Firewall Exception</button>
       </div>
     </div>
   </div>

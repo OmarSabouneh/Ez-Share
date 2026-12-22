@@ -31,6 +31,12 @@ public partial class MainWindow : Window
         _transferServer = new TransferServer();
         _transferClient = new TransferClient();
 
+        var savedAdapterId = LoadConfigValue("PreferredAdapterId");
+        if (!string.IsNullOrWhiteSpace(savedAdapterId))
+        {
+            _discoveryService.SetPreferredAdapter(savedAdapterId);
+        }
+
         try
         {
             var iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
@@ -59,6 +65,15 @@ public partial class MainWindow : Window
             {
                 var json = JsonSerializer.Serialize(devices);
                 DispatchJsEvent("devices-updated", json);
+            });
+        };
+
+        _discoveryService.NetworkStatusChanged += (netStatus) =>
+        {
+            Dispatcher.Invoke(() =>
+            {
+                var json = JsonSerializer.Serialize(netStatus);
+                DispatchJsEvent("network-status-updated", json);
             });
         };
 
@@ -189,6 +204,10 @@ public partial class MainWindow : Window
                 selectDirectory: () => callNative('selectDirectory'),
                 openFolder: (p) => callNative('openFolder', p),
                 getLocalInfo: () => callNative('getLocalInfo'),
+                getNetworkStatus: () => callNative('getNetworkStatus'),
+                selectNetworkAdapter: (adapterId) => callNative('selectNetworkAdapter', adapterId || ''),
+                getFirewallStatus: () => callNative('getFirewallStatus'),
+                configureFirewall: () => callNative('configureFirewall'),
                 startDiscovery: () => callNative('startDiscovery'),
                 stopDiscovery: () => callNative('stopDiscovery'),
                 sendFiles: (targetDevice, files, pairCode) => callNative('sendFiles', { targetDevice, files, pairCode }),
@@ -201,6 +220,14 @@ public partial class MainWindow : Window
                 onDevicesUpdated: (cb) => {
                     _listeners['devices-updated'] = _listeners['devices-updated'] || [];
                     _listeners['devices-updated'].push(cb);
+                },
+                onNetworkStatusUpdated: (cb) => {
+                    _listeners['network-status-updated'] = _listeners['network-status-updated'] || [];
+                    _listeners['network-status-updated'].push(cb);
+                },
+                onFirewallStatusUpdated: (cb) => {
+                    _listeners['firewall-status-updated'] = _listeners['firewall-status-updated'] || [];
+                    _listeners['firewall-status-updated'].push(cb);
                 },
                 onTransferProgress: (cb) => {
                     _listeners['transfer-progress'] = _listeners['transfer-progress'] || [];
@@ -231,6 +258,43 @@ public partial class MainWindow : Window
 
         WebView.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
         WebView.CoreWebView2.Navigate("https://ezshare.local/index.html");
+
+        // Automatically ensure local transfer firewall rules exist on first launch for this executable
+        _ = EnsureFirewallOnStartupAsync();
+    }
+
+    private async Task EnsureFirewallOnStartupAsync()
+    {
+        try
+        {
+            await Task.Delay(700);
+            var status = await Task.Run(() => FirewallService.GetFirewallStatus());
+
+            if (status.IsConfigured)
+            {
+                Dispatcher.Invoke(() => DispatchJsEvent("firewall-status-updated", JsonSerializer.Serialize(status)));
+                return;
+            }
+
+            var currentExe = status.ExecutablePath;
+            var promptedExe = LoadConfigValue("FirewallPromptedExePath");
+
+            if (status.IsElevated || !string.Equals(promptedExe, currentExe, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!string.IsNullOrWhiteSpace(currentExe))
+                {
+                    SaveConfigValue("FirewallPromptedExePath", currentExe);
+                }
+
+                var (_, updatedStatus, _) = await FirewallService.EnsureFirewallRulesAsync();
+                Dispatcher.Invoke(() => DispatchJsEvent("firewall-status-updated", JsonSerializer.Serialize(updatedStatus)));
+            }
+            else
+            {
+                Dispatcher.Invoke(() => DispatchJsEvent("firewall-status-updated", JsonSerializer.Serialize(status)));
+            }
+        }
+        catch { }
     }
 
     private async void CoreWebView2_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -274,12 +338,44 @@ public partial class MainWindow : Window
                         break;
 
                     case "getLocalInfo":
+                        var netStatus = _discoveryService.GetCurrentNetworkStatus();
+                        var fwStatus = await Task.Run(() => FirewallService.GetFirewallStatus());
                         result = new
                         {
                             deviceId = _deviceId,
                             deviceName = _deviceName,
-                            ip = DiscoveryService.GetLocalIpAddress(),
+                            ip = netStatus.ActiveAdapter?.Ip ?? "127.0.0.1",
+                            networkName = netStatus.ActiveAdapter?.Name ?? "",
+                            networkType = netStatus.ActiveAdapter?.Type ?? "",
+                            networkDescription = netStatus.ActiveAdapter?.Description ?? "",
+                            networkStatus = netStatus,
+                            firewallStatus = fwStatus,
                             os = "windows"
+                        };
+                        break;
+
+                    case "getNetworkStatus":
+                        result = _discoveryService.GetCurrentNetworkStatus();
+                        break;
+
+                    case "selectNetworkAdapter":
+                        string adapterId = payload.ValueKind == JsonValueKind.String ? (payload.GetString() ?? "") : "";
+                        SaveConfigValue("PreferredAdapterId", adapterId);
+                        result = _discoveryService.SetPreferredAdapter(adapterId);
+                        break;
+
+                    case "getFirewallStatus":
+                        result = await Task.Run(() => FirewallService.GetFirewallStatus());
+                        break;
+
+                    case "configureFirewall":
+                        var (fwSuccess, fwUpdated, fwError) = await FirewallService.EnsureFirewallRulesAsync();
+                        DispatchJsEvent("firewall-status-updated", JsonSerializer.Serialize(fwUpdated));
+                        result = new
+                        {
+                            success = fwSuccess,
+                            status = fwUpdated,
+                            error = fwError
                         };
                         break;
 
@@ -333,7 +429,16 @@ public partial class MainWindow : Window
                         }
                         int assignedPort = _transferServer.Start(destFolder);
                         _discoveryService.SetReceiverReady(true, assignedPort);
-                        result = new { port = assignedPort, destinationFolder = destFolder, pairCode = _transferServer.PairCode };
+                        var receiverNet = _discoveryService.GetCurrentNetworkStatus();
+                        result = new
+                        {
+                            port = assignedPort,
+                            destinationFolder = destFolder,
+                            pairCode = _transferServer.PairCode,
+                            ip = receiverNet.ActiveAdapter?.Ip ?? "127.0.0.1",
+                            networkName = receiverNet.ActiveAdapter?.Name ?? "",
+                            networkType = receiverNet.ActiveAdapter?.Type ?? ""
+                        };
                         break;
 
                     case "stopReceiver":
@@ -422,7 +527,7 @@ public partial class MainWindow : Window
         return Path.Combine(dir, "config.json");
     }
 
-    private static string LoadSavedDestinationFolder()
+    private static Dictionary<string, string> LoadConfigDictionary()
     {
         try
         {
@@ -430,16 +535,42 @@ public partial class MainWindow : Window
             if (File.Exists(configPath))
             {
                 var json = File.ReadAllText(configPath);
-                using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.TryGetProperty("DestinationFolder", out var prop))
-                {
-                    var saved = prop.GetString();
-                    if (!string.IsNullOrWhiteSpace(saved))
-                    {
-                        if (!Directory.Exists(saved)) Directory.CreateDirectory(saved);
-                        return saved;
-                    }
-                }
+                var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+                if (dict != null) return dict;
+            }
+        }
+        catch { }
+        return new Dictionary<string, string>();
+    }
+
+    private static string? LoadConfigValue(string key)
+    {
+        var dict = LoadConfigDictionary();
+        return dict.TryGetValue(key, out var val) ? val : null;
+    }
+
+    private static void SaveConfigValue(string key, string value)
+    {
+        try
+        {
+            var configPath = GetConfigFilePath();
+            var dict = LoadConfigDictionary();
+            dict[key] = value;
+            var json = JsonSerializer.Serialize(dict, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(configPath, json);
+        }
+        catch { }
+    }
+
+    private static string LoadSavedDestinationFolder()
+    {
+        try
+        {
+            var saved = LoadConfigValue("DestinationFolder");
+            if (!string.IsNullOrWhiteSpace(saved))
+            {
+                if (!Directory.Exists(saved)) Directory.CreateDirectory(saved);
+                return saved;
             }
         }
         catch { }
@@ -456,17 +587,7 @@ public partial class MainWindow : Window
 
     private static void SaveDestinationFolder(string folder)
     {
-        try
-        {
-            var configPath = GetConfigFilePath();
-            var dict = new Dictionary<string, string>
-            {
-                ["DestinationFolder"] = folder
-            };
-            var json = JsonSerializer.Serialize(dict, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(configPath, json);
-        }
-        catch { }
+        SaveConfigValue("DestinationFolder", folder);
     }
 
     private void BtnMinimize_Click(object sender, RoutedEventArgs e)
