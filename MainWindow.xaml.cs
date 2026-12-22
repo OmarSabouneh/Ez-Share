@@ -24,7 +24,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _deviceId = $"win_{Environment.MachineName}_{Guid.NewGuid().ToString("N")[..6]}";
+        _deviceId = $"win_{Environment.MachineName}_{Guid.NewGuid().ToString("N").Substring(0, 6)}";
         _deviceName = Environment.MachineName;
 
         _discoveryService = new DiscoveryService(_deviceId, _deviceName);
@@ -163,7 +163,12 @@ public partial class MainWindow : Window
             rendererDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "src", "renderer"));
         }
 
-        await WebView.EnsureCoreWebView2Async();
+        var userDataFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "EzShare",
+            "WebView2");
+        var webViewEnv = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+        await WebView.EnsureCoreWebView2Async(webViewEnv);
 
         // Map virtual host name to local directory for high-speed offline local loading
         WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
@@ -496,15 +501,16 @@ public partial class MainWindow : Window
 
     private string? HandleSelectDirectory()
     {
-        var dialog = new OpenFolderDialog
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
         {
-            Title = "Choose Folder to Store Received Files",
-            Multiselect = false
+            Description = "Choose Folder to Store Received Files",
+            ShowNewFolderButton = true
         };
 
-        if (dialog.ShowDialog(this) == true)
+        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK &&
+            !string.IsNullOrWhiteSpace(dialog.SelectedPath))
         {
-            return dialog.FolderName;
+            return dialog.SelectedPath;
         }
         return null;
     }
@@ -569,8 +575,8 @@ public partial class MainWindow : Window
             var saved = LoadConfigValue("DestinationFolder");
             if (!string.IsNullOrWhiteSpace(saved))
             {
-                if (!Directory.Exists(saved)) Directory.CreateDirectory(saved);
-                return saved;
+                if (!Directory.Exists(saved)) Directory.CreateDirectory(saved!);
+                return saved!;
             }
         }
         catch { }

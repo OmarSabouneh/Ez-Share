@@ -220,9 +220,9 @@ public class ProgressStreamContent : HttpContent
         var buffer = new byte[_bufferSize];
         int bytesRead;
 
-        while ((bytesRead = await _stream.ReadAsync(buffer.AsMemory(0, buffer.Length))) > 0)
+        while ((bytesRead = await _stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
         {
-            await stream.WriteAsync(buffer.AsMemory(0, bytesRead));
+            await stream.WriteAsync(buffer, 0, bytesRead);
             _onProgress(bytesRead);
         }
     }

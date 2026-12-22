@@ -244,7 +244,7 @@ function updateFirewallUI(fwStatus) {
   }
 
   if (badge) {
-    badge.style.display = 'inline-flex';
+    badge.style.display = fwStatus.isConfigured ? 'none' : 'inline-flex';
     badge.classList.toggle('fw-ok', !!fwStatus.isConfigured);
     badge.classList.toggle('fw-warn', !fwStatus.isConfigured);
     badge.title = fwStatus.message || 'Windows Firewall status';

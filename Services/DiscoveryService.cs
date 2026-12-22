@@ -142,7 +142,7 @@ public class DiscoveryService : IDisposable
 
     public DiscoveryService(string? deviceId = null, string? deviceName = null)
     {
-        DeviceId = deviceId ?? $"win_{Environment.MachineName}_{Guid.NewGuid().ToString("N")[..6]}";
+        DeviceId = deviceId ?? $"win_{Environment.MachineName}_{Guid.NewGuid().ToString("N").Substring(0, 6)}";
         DeviceName = deviceName ?? Environment.MachineName;
     }
 
@@ -277,7 +277,7 @@ public class DiscoveryService : IDisposable
         {
             try
             {
-                var result = await _udpClient.ReceiveAsync(token);
+                var result = await _udpClient.ReceiveAsync();
                 var remoteIp = result.RemoteEndPoint.Address;
 
                 // Drop any packets arriving from ignored VPN / virtual IP ranges (Hamachi, Radmin, etc.)

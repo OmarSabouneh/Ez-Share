@@ -152,7 +152,7 @@ public class TransferServer : IDisposable
         {
             try
             {
-                var client = await _listener.AcceptTcpClientAsync(token);
+                var client = await _listener.AcceptTcpClientAsync();
                 _ = Task.Run(() => HandleClientAsync(client, token));
             }
             catch (OperationCanceledException) { break; }
@@ -185,8 +185,8 @@ public class TransferServer : IDisposable
                     var colon = line.IndexOf(':');
                     if (colon > 0)
                     {
-                        var key = line[..colon].Trim();
-                        var val = line[(colon + 1)..].Trim();
+                        var key = line.Substring(0, colon).Trim();
+                        var val = line.Substring(colon + 1).Trim();
                         headers[key] = val;
                     }
                 }
@@ -195,10 +195,10 @@ public class TransferServer : IDisposable
                 long.TryParse(clStr, out var contentLength);
 
                 // Acknowledge Expect: 100-continue immediately to prevent client (Android) stalls
-                if (headers.TryGetValue("Expect", out var expectVal) && expectVal.Contains("100-continue", StringComparison.OrdinalIgnoreCase))
+                if (headers.TryGetValue("Expect", out var expectVal) && expectVal.IndexOf("100-continue", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     var continueBytes = Encoding.UTF8.GetBytes("HTTP/1.1 100 Continue\r\n\r\n");
-                    await stream.WriteAsync(continueBytes, token);
+                    await stream.WriteAsync(continueBytes, 0, continueBytes.Length, token);
                     await stream.FlushAsync(token);
                 }
 
@@ -220,7 +220,7 @@ public class TransferServer : IDisposable
                     int read = 0;
                     while (read < contentLength)
                     {
-                        int r = await reader.ReadAsync(bodyBytes.AsMemory(read, (int)contentLength - read), token);
+                        int r = await reader.ReadAsync(bodyBytes, read, (int)contentLength - read, token);
                         if (r <= 0) break;
                         read += r;
                     }
@@ -249,7 +249,8 @@ public class TransferServer : IDisposable
                 // Handle File Streaming
                 if (method.Equals("POST", StringComparison.OrdinalIgnoreCase) && rawUrl.StartsWith("/api/transfer/file"))
                 {
-                    var query = rawUrl.Contains('?') ? rawUrl[(rawUrl.IndexOf('?') + 1)..] : "";
+                    var qIdx = rawUrl.IndexOf('?');
+                    var query = qIdx >= 0 ? rawUrl.Substring(qIdx + 1) : "";
                     var qParams = ParseQuery(query);
                     qParams.TryGetValue("name", out var encodedName);
                     var fileName = !string.IsNullOrEmpty(encodedName) ? Uri.UnescapeDataString(encodedName) : "received_file";
@@ -276,10 +277,10 @@ public class TransferServer : IDisposable
                             while (remaining > 0)
                             {
                                 int toRead = (int)Math.Min(buffer.Length, remaining);
-                                int bytesRead = await reader.ReadAsync(buffer.AsMemory(0, toRead), streamToken);
+                                int bytesRead = await reader.ReadAsync(buffer, 0, toRead, streamToken);
                                 if (bytesRead <= 0) break;
 
-                                await fs.WriteAsync(buffer.AsMemory(0, bytesRead), streamToken);
+                                await fs.WriteAsync(buffer, 0, bytesRead, streamToken);
                                 remaining -= bytesRead;
                                 _totalReceivedBytes += bytesRead;
                                 bytesSinceTelemetry += bytesRead;
@@ -389,8 +390,8 @@ public class TransferServer : IDisposable
                      "Access-Control-Allow-Origin: *\r\n" +
                      "Connection: close\r\n\r\n";
         var headerBytes = Encoding.UTF8.GetBytes(header);
-        await stream.WriteAsync(headerBytes);
-        await stream.WriteAsync(bodyBytes);
+        await stream.WriteAsync(headerBytes, 0, headerBytes.Length);
+        await stream.WriteAsync(bodyBytes, 0, bodyBytes.Length);
         await stream.FlushAsync();
     }
 
@@ -403,7 +404,7 @@ public class TransferServer : IDisposable
             var eq = pair.IndexOf('=');
             if (eq > 0)
             {
-                dict[pair[..eq]] = pair[(eq + 1)..];
+                dict[pair.Substring(0, eq)] = pair.Substring(eq + 1);
             }
         }
         return dict;

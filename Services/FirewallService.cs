@@ -49,10 +49,16 @@ public static class FirewallService
 
     public static string GetCurrentExecutablePath()
     {
-        var exePath = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(exePath))
+        var exePath = "";
+        try
         {
             exePath = Process.GetCurrentProcess().MainModule?.FileName ?? "";
+        }
+        catch { }
+
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
         }
         return NormalizePath(exePath);
     }
@@ -158,7 +164,7 @@ public static class FirewallService
 
     public static bool ConfigureFirewallRules(string? targetExePath = null)
     {
-        var exePath = NormalizePath(string.IsNullOrWhiteSpace(targetExePath) ? GetCurrentExecutablePath() : targetExePath);
+        var exePath = NormalizePath(string.IsNullOrWhiteSpace(targetExePath) ? GetCurrentExecutablePath() : targetExePath!);
         if (string.IsNullOrWhiteSpace(exePath))
             return false;
 
@@ -210,7 +216,7 @@ public static class FirewallService
                 return (false, current, "Failed to launch firewall configuration helper.");
             }
 
-            await proc.WaitForExitAsync();
+            await Task.Run(() => proc.WaitForExit());
             var updated = GetFirewallStatus();
             bool ok = proc.ExitCode == 0 && updated.IsConfigured;
             return (ok, updated, ok ? "" : "Windows Firewall rules could not be verified.");
@@ -355,8 +361,8 @@ public static class FirewallService
             proc.WaitForExit(3000);
 
             return proc.ExitCode == 0 &&
-                   output.Contains(exePath, StringComparison.OrdinalIgnoreCase) &&
-                   output.Contains("Allow", StringComparison.OrdinalIgnoreCase);
+                   output.IndexOf(exePath, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                   output.IndexOf("Allow", StringComparison.OrdinalIgnoreCase) >= 0;
         }
         catch
         {
