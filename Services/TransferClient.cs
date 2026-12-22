@@ -19,6 +19,8 @@ public class StagedFile
 public class TransferClient : IDisposable
 {
     private readonly HttpClient _httpClient;
+    private readonly TrustedDeviceStore? _trustedDevices;
+    private readonly string _senderId;
     private CancellationTokenSource? _cts;
     private string? _currentTargetIp;
     private int _currentTargetPort;
@@ -28,8 +30,10 @@ public class TransferClient : IDisposable
     public event Action<string>? TransferCancelled;
     public event Action<string>? TransferFailed;
 
-    public TransferClient()
+    public TransferClient(TrustedDeviceStore? trustedDevices = null, string? senderId = null)
     {
+        _trustedDevices = trustedDevices;
+        _senderId = senderId ?? $"win_{Environment.MachineName}";
         _httpClient = new HttpClient
         {
             Timeout = TimeSpan.FromHours(1) // Support multi-gigabyte files
@@ -55,7 +59,16 @@ public class TransferClient : IDisposable
         }
     }
 
-    public async Task<TransferCompleteSummary> SendFilesAsync(string targetIp, int targetPort, List<StagedFile> files, string senderName = "Windows Device", string pairCode = "")
+    public async Task<TransferCompleteSummary> SendFilesAsync(
+        string targetIp,
+        int targetPort,
+        List<StagedFile> files,
+        string senderName = "Windows Device",
+        string pairCode = "",
+        string targetDeviceId = "",
+        string targetDeviceName = "",
+        string targetDeviceOs = "windows",
+        bool rememberDevice = false)
     {
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
@@ -82,13 +95,22 @@ public class TransferClient : IDisposable
                 });
             }
 
+            var savedPeer = _trustedDevices?.GetById(targetDeviceId);
+            bool usingSavedTrust = savedPeer != null && string.IsNullOrWhiteSpace(pairCode);
+            string? proposedToken = (!usingSavedTrust && rememberDevice) ? TrustedDeviceStore.GenerateTrustToken() : null;
+
             var handshake = new HandshakeRequest
             {
                 SenderName = senderName,
+                SenderId = _senderId,
+                SenderOs = "windows",
                 TotalFiles = files.Count,
                 TotalSizeBytes = totalSizeBytes,
                 Files = manifestFiles,
-                PairCode = pairCode
+                PairCode = pairCode,
+                TrustToken = usingSavedTrust ? savedPeer!.TrustToken : null,
+                RememberDevice = !usingSavedTrust && rememberDevice,
+                ProposedTrustToken = proposedToken
             };
 
             // 1. Handshake
@@ -97,11 +119,59 @@ public class TransferClient : IDisposable
             using (var content = new StringContent(handshakeJson, Encoding.UTF8, "application/json"))
             {
                 var response = await _httpClient.PostAsync(handshakeUrl, content, token);
+                var respBody = await response.Content.ReadAsStringAsync();
+
                 if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
                 {
-                    throw new InvalidOperationException("Invalid 4-digit pairing code. Please verify the code shown on the receiving device.");
+                    bool trustRevoked = false;
+                    string? serverErr = null;
+                    try
+                    {
+                        using var errDoc = JsonDocument.Parse(respBody);
+                        if (errDoc.RootElement.TryGetProperty("trustRevoked", out var trEl) && trEl.ValueKind == JsonValueKind.True)
+                            trustRevoked = true;
+                        if (errDoc.RootElement.TryGetProperty("error", out var erEl))
+                            serverErr = erEl.GetString();
+                    }
+                    catch { }
+
+                    if (trustRevoked || usingSavedTrust)
+                    {
+                        if (!string.IsNullOrWhiteSpace(targetDeviceId))
+                            _trustedDevices?.Remove(targetDeviceId);
+                        throw new InvalidOperationException("TRUST_REVOKED:" + (serverErr ?? "Saved device trust was removed on the receiving device. Please enter the 4-digit pairing code."));
+                    }
+
+                    throw new InvalidOperationException(serverErr ?? "Invalid 4-digit pairing code. Please verify the code shown on the receiving device.");
                 }
+
                 response.EnsureSuccessStatusCode();
+
+                // Save mutual trust if receiver confirmed it (backward-compatible: older peers omit these fields)
+                try
+                {
+                    using var okDoc = JsonDocument.Parse(respBody);
+                    var okRoot = okDoc.RootElement;
+                    bool peerTrusted = okRoot.TryGetProperty("trusted", out var tEl) && tEl.ValueKind == JsonValueKind.True;
+                    string? returnedToken = okRoot.TryGetProperty("trustToken", out var tkEl) ? tkEl.GetString() : null;
+                    string peerId = (okRoot.TryGetProperty("receiverId", out var ridEl) ? ridEl.GetString() : null) ?? targetDeviceId;
+                    string peerName = (okRoot.TryGetProperty("receiverName", out var rnameEl) ? rnameEl.GetString() : null) ?? targetDeviceName;
+                    string peerOs = (okRoot.TryGetProperty("receiverOs", out var rosEl) ? rosEl.GetString() : null) ?? targetDeviceOs;
+
+                    if (usingSavedTrust)
+                    {
+                        _trustedDevices?.TouchLastUsed(peerId, peerName);
+                    }
+                    else if (rememberDevice && peerTrusted && !string.IsNullOrWhiteSpace(peerId))
+                    {
+                        var finalToken = !string.IsNullOrWhiteSpace(returnedToken) ? returnedToken! : (proposedToken ?? "");
+                        if (!string.IsNullOrWhiteSpace(finalToken))
+                        {
+                            _trustedDevices?.AddOrUpdate(peerId, peerName, peerOs, finalToken);
+                        }
+                    }
+                }
+                catch { }
             }
 
         // 2. Stream Each File
@@ -184,7 +254,10 @@ public class TransferClient : IDisposable
         }
         catch (Exception ex)
         {
-            TransferFailed?.Invoke(ex.Message);
+            if (ex.Message == null || !ex.Message.StartsWith("TRUST_REVOKED:", StringComparison.Ordinal))
+            {
+                TransferFailed?.Invoke(ex.Message ?? "Transfer failed.");
+            }
             throw;
         }
         finally

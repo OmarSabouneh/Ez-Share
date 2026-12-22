@@ -40,6 +40,21 @@ public class HandshakeRequest
 
     [JsonPropertyName("pairCode")]
     public string? PairCode { get; set; }
+
+    [JsonPropertyName("senderId")]
+    public string? SenderId { get; set; }
+
+    [JsonPropertyName("senderOs")]
+    public string? SenderOs { get; set; }
+
+    [JsonPropertyName("trustToken")]
+    public string? TrustToken { get; set; }
+
+    [JsonPropertyName("rememberDevice")]
+    public bool RememberDevice { get; set; }
+
+    [JsonPropertyName("proposedTrustToken")]
+    public string? ProposedTrustToken { get; set; }
 }
 
 public class TransferProgressData
@@ -99,6 +114,10 @@ public class TransferServer : IDisposable
     private long _totalReceivedBytes;
     private DateTime _sessionStartTime;
 
+    private readonly TrustedDeviceStore? _trustedDevices;
+    private readonly string _receiverId;
+    private readonly string _receiverName;
+
     public int Port { get; private set; } = DefaultPort;
     public string PairCode { get; private set; } = "";
 
@@ -106,6 +125,13 @@ public class TransferServer : IDisposable
     public event Action<TransferProgressData>? TransferProgress;
     public event Action<TransferCompleteSummary>? TransferComplete;
     public event Action<string>? TransferCancelled;
+
+    public TransferServer(TrustedDeviceStore? trustedDevices = null, string? receiverId = null, string? receiverName = null)
+    {
+        _trustedDevices = trustedDevices;
+        _receiverId = receiverId ?? $"win_{Environment.MachineName}";
+        _receiverName = receiverName ?? Environment.MachineName;
+    }
 
     public int Start(string destinationFolder, int preferredPort = DefaultPort)
     {
@@ -228,12 +254,64 @@ public class TransferServer : IDisposable
                     var bodyJson = Encoding.UTF8.GetString(bodyBytes);
                     _currentSession = JsonSerializer.Deserialize<HandshakeRequest>(bodyJson) ?? new();
 
-                    // Verify 4-digit pairing code
-                    if (!string.IsNullOrEmpty(PairCode) && !string.Equals(_currentSession.PairCode?.Trim(), PairCode, StringComparison.OrdinalIgnoreCase))
+                    bool authenticatedByTrust = false;
+                    bool savedNewTrust = false;
+                    string? confirmedTrustToken = null;
+
+                    // 1. Check if sender presented a valid saved trust token (skips 4-digit pairing code)
+                    if (_trustedDevices != null &&
+                        !string.IsNullOrWhiteSpace(_currentSession.SenderId) &&
+                        !string.IsNullOrWhiteSpace(_currentSession.TrustToken))
                     {
-                        _currentSession = null;
-                        await SendResponseAsync(stream, 403, "Forbidden", "application/json", "{\"accepted\":false,\"error\":\"Invalid 4-digit pairing code.\"}");
-                        return;
+                        if (_trustedDevices.ValidateToken(
+                                _currentSession.SenderId,
+                                _currentSession.TrustToken,
+                                _currentSession.SenderName,
+                                _currentSession.SenderOs))
+                        {
+                            authenticatedByTrust = true;
+                        }
+                        else if (string.IsNullOrWhiteSpace(_currentSession.PairCode))
+                        {
+                            _currentSession = null;
+                            await SendResponseAsync(
+                                stream,
+                                403,
+                                "Forbidden",
+                                "application/json",
+                                "{\"accepted\":false,\"trustRevoked\":true,\"error\":\"Saved device trust was removed on this receiver. Please enter the 4-digit pairing code.\"}");
+                            return;
+                        }
+                    }
+
+                    // 2. Otherwise verify 4-digit pairing code (100% backward compatible with v1.2-v2.0 peers)
+                    if (!authenticatedByTrust)
+                    {
+                        if (!string.IsNullOrEmpty(PairCode) &&
+                            !string.Equals(_currentSession.PairCode?.Trim(), PairCode, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _currentSession = null;
+                            await SendResponseAsync(stream, 403, "Forbidden", "application/json", "{\"accepted\":false,\"error\":\"Invalid 4-digit pairing code.\"}");
+                            return;
+                        }
+
+                        // 3. If sender requested mutual remembering, persist the shared trust token
+                        if (_trustedDevices != null &&
+                            _currentSession.RememberDevice &&
+                            !string.IsNullOrWhiteSpace(_currentSession.SenderId))
+                        {
+                            confirmedTrustToken =
+                                !string.IsNullOrWhiteSpace(_currentSession.ProposedTrustToken) && _currentSession.ProposedTrustToken!.Trim().Length >= 16
+                                    ? _currentSession.ProposedTrustToken!.Trim()
+                                    : TrustedDeviceStore.GenerateTrustToken();
+
+                            _trustedDevices.AddOrUpdate(
+                                _currentSession.SenderId!,
+                                _currentSession.SenderName,
+                                string.IsNullOrWhiteSpace(_currentSession.SenderOs) ? "windows" : _currentSession.SenderOs!,
+                                confirmedTrustToken);
+                            savedNewTrust = true;
+                        }
                     }
 
                     _totalReceivedBytes = 0;
@@ -241,7 +319,17 @@ public class TransferServer : IDisposable
 
                     TransferRequested?.Invoke(_currentSession);
 
-                    var respJson = JsonSerializer.Serialize(new { accepted = true, status = "ready" });
+                    var respObj = new
+                    {
+                        accepted = true,
+                        status = "ready",
+                        trusted = authenticatedByTrust || savedNewTrust,
+                        trustToken = confirmedTrustToken,
+                        receiverId = _receiverId,
+                        receiverName = _receiverName,
+                        receiverOs = "windows"
+                    };
+                    var respJson = JsonSerializer.Serialize(respObj);
                     await SendResponseAsync(stream, 200, "OK", "application/json", respJson);
                     return;
                 }

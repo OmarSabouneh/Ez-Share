@@ -17,6 +17,8 @@ public partial class MainWindow : Window
     private readonly DiscoveryService _discoveryService;
     private readonly TransferServer _transferServer;
     private readonly TransferClient _transferClient;
+    private readonly TrustedDeviceStore _trustedDevices;
+    private readonly UpdateService _updateService;
     private readonly string _deviceId;
     private readonly string _deviceName;
 
@@ -24,12 +26,17 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _deviceId = $"win_{Environment.MachineName}_{Guid.NewGuid().ToString("N").Substring(0, 6)}";
         _deviceName = Environment.MachineName;
+        _deviceId = LoadOrCreatePersistentDeviceId(_deviceName);
 
+        var autoUpdateSetting = LoadConfigValue("AutoUpdateEnabled");
+        bool autoUpdateEnabled = !string.Equals(autoUpdateSetting, "false", StringComparison.OrdinalIgnoreCase);
+
+        _trustedDevices = new TrustedDeviceStore();
+        _updateService = new UpdateService(autoUpdateEnabled);
         _discoveryService = new DiscoveryService(_deviceId, _deviceName);
-        _transferServer = new TransferServer();
-        _transferClient = new TransferClient();
+        _transferServer = new TransferServer(_trustedDevices, _deviceId, _deviceName);
+        _transferClient = new TransferClient(_trustedDevices, _deviceId);
 
         var savedAdapterId = LoadConfigValue("PreferredAdapterId");
         if (!string.IsNullOrWhiteSpace(savedAdapterId))
@@ -74,6 +81,24 @@ public partial class MainWindow : Window
             {
                 var json = JsonSerializer.Serialize(netStatus);
                 DispatchJsEvent("network-status-updated", json);
+            });
+        };
+
+        _trustedDevices.DevicesChanged += (trustedList) =>
+        {
+            Dispatcher.Invoke(() =>
+            {
+                var json = JsonSerializer.Serialize(trustedList);
+                DispatchJsEvent("trusted-devices-updated", json);
+            });
+        };
+
+        _updateService.StatusChanged += (updateStatus) =>
+        {
+            Dispatcher.Invoke(() =>
+            {
+                var json = JsonSerializer.Serialize(updateStatus);
+                DispatchJsEvent("update-status-updated", json);
             });
         };
 
@@ -213,9 +238,16 @@ public partial class MainWindow : Window
                 selectNetworkAdapter: (adapterId) => callNative('selectNetworkAdapter', adapterId || ''),
                 getFirewallStatus: () => callNative('getFirewallStatus'),
                 configureFirewall: () => callNative('configureFirewall'),
+                getTrustedDevices: () => callNative('getTrustedDevices'),
+                removeTrustedDevice: (deviceId) => callNative('removeTrustedDevice', deviceId),
+                clearTrustedDevices: () => callNative('clearTrustedDevices'),
+                checkForUpdates: () => callNative('checkForUpdates'),
+                downloadUpdate: () => callNative('downloadUpdate'),
+                installUpdate: () => callNative('installUpdate'),
+                setAutoUpdateEnabled: (enabled) => callNative('setAutoUpdateEnabled', !!enabled),
                 startDiscovery: () => callNative('startDiscovery'),
                 stopDiscovery: () => callNative('stopDiscovery'),
-                sendFiles: (targetDevice, files, pairCode) => callNative('sendFiles', { targetDevice, files, pairCode }),
+                sendFiles: (targetDevice, files, pairCode, rememberDevice) => callNative('sendFiles', { targetDevice, files, pairCode, rememberDevice: !!rememberDevice }),
                 cancelSend: () => callNative('cancelSend'),
                 cancelTransfer: () => callNative('cancelTransfer'),
                 startReceiver: (folder) => callNative('startReceiver', folder),
@@ -233,6 +265,14 @@ public partial class MainWindow : Window
                 onFirewallStatusUpdated: (cb) => {
                     _listeners['firewall-status-updated'] = _listeners['firewall-status-updated'] || [];
                     _listeners['firewall-status-updated'].push(cb);
+                },
+                onTrustedDevicesUpdated: (cb) => {
+                    _listeners['trusted-devices-updated'] = _listeners['trusted-devices-updated'] || [];
+                    _listeners['trusted-devices-updated'].push(cb);
+                },
+                onUpdateStatusUpdated: (cb) => {
+                    _listeners['update-status-updated'] = _listeners['update-status-updated'] || [];
+                    _listeners['update-status-updated'].push(cb);
                 },
                 onTransferProgress: (cb) => {
                     _listeners['transfer-progress'] = _listeners['transfer-progress'] || [];
@@ -266,6 +306,19 @@ public partial class MainWindow : Window
 
         // Automatically ensure local transfer firewall rules exist on first launch for this executable
         _ = EnsureFirewallOnStartupAsync();
+
+        // Automatically check GitHub Releases for a newer version
+        _ = CheckUpdatesOnStartupAsync();
+    }
+
+    private async Task CheckUpdatesOnStartupAsync()
+    {
+        try
+        {
+            await Task.Delay(2000);
+            await _updateService.CheckForUpdatesAsync(autoDownloadIfAvailable: _updateService.AutoUpdateEnabled);
+        }
+        catch { }
     }
 
     private async Task EnsureFirewallOnStartupAsync()
@@ -349,14 +402,60 @@ public partial class MainWindow : Window
                         {
                             deviceId = _deviceId,
                             deviceName = _deviceName,
+                            version = UpdateService.GetCurrentVersionString(),
                             ip = netStatus.ActiveAdapter?.Ip ?? "127.0.0.1",
                             networkName = netStatus.ActiveAdapter?.Name ?? "",
                             networkType = netStatus.ActiveAdapter?.Type ?? "",
                             networkDescription = netStatus.ActiveAdapter?.Description ?? "",
                             networkStatus = netStatus,
                             firewallStatus = fwStatus,
+                            trustedDevices = _trustedDevices.GetAllPublic(),
+                            updateStatus = _updateService.GetStatus(),
+                            autoUpdateEnabled = _updateService.AutoUpdateEnabled,
                             os = "windows"
                         };
+                        break;
+
+                    case "getTrustedDevices":
+                        result = _trustedDevices.GetAllPublic();
+                        break;
+
+                    case "removeTrustedDevice":
+                        string remId = payload.ValueKind == JsonValueKind.String ? (payload.GetString() ?? "") : "";
+                        result = _trustedDevices.Remove(remId);
+                        break;
+
+                    case "clearTrustedDevices":
+                        _trustedDevices.ClearAll();
+                        result = true;
+                        break;
+
+                    case "checkForUpdates":
+                        result = await _updateService.CheckForUpdatesAsync(autoDownloadIfAvailable: _updateService.AutoUpdateEnabled);
+                        break;
+
+                    case "downloadUpdate":
+                        result = await _updateService.DownloadUpdateAsync();
+                        break;
+
+                    case "installUpdate":
+                        bool launched = _updateService.ApplyStagedUpdateAndRestart();
+                        result = launched;
+                        if (launched)
+                        {
+                            _ = Task.Run(async () =>
+                            {
+                                await Task.Delay(250);
+                                Dispatcher.Invoke(() => Close());
+                            });
+                        }
+                        break;
+
+                    case "setAutoUpdateEnabled":
+                        bool enabled = payload.ValueKind == JsonValueKind.True;
+                        _updateService.AutoUpdateEnabled = enabled;
+                        SaveConfigValue("AutoUpdateEnabled", enabled ? "true" : "false");
+                        result = _updateService.GetStatus();
                         break;
 
                     case "getNetworkStatus":
@@ -398,8 +497,12 @@ public partial class MainWindow : Window
                         var devElem = payload.GetProperty("targetDevice");
                         var ip = devElem.GetProperty("ip").GetString() ?? "";
                         var port = devElem.GetProperty("port").GetInt32();
+                        var targetId = devElem.TryGetProperty("id", out var tid) ? (tid.GetString() ?? "") : "";
+                        var targetName = devElem.TryGetProperty("name", out var tname) ? (tname.GetString() ?? "Device") : "Device";
+                        var targetOs = devElem.TryGetProperty("os", out var tos) ? (tos.GetString() ?? "windows") : "windows";
                         var filesElem = payload.GetProperty("files");
                         string pairCode = payload.TryGetProperty("pairCode", out var pc) ? pc.GetString() ?? "" : "";
+                        bool rememberDevice = payload.TryGetProperty("rememberDevice", out var remEl) && remEl.ValueKind == JsonValueKind.True;
 
                         var staged = new List<StagedFile>();
                         foreach (var f in filesElem.EnumerateArray())
@@ -412,7 +515,16 @@ public partial class MainWindow : Window
                         }
 
                         _discoveryService.StopSearching();
-                        result = await _transferClient.SendFilesAsync(ip, port, staged, _deviceName, pairCode);
+                        result = await _transferClient.SendFilesAsync(
+                            ip,
+                            port,
+                            staged,
+                            _deviceName,
+                            pairCode,
+                            targetId,
+                            targetName,
+                            targetOs,
+                            rememberDevice);
                         break;
 
                     case "cancelSend":
@@ -521,6 +633,19 @@ public partial class MainWindow : Window
         {
             WebView.CoreWebView2.ExecuteScriptAsync($"window.__ezshare_dispatch('{eventName}', {jsonPayload});");
         }
+    }
+
+    private static string LoadOrCreatePersistentDeviceId(string machineName)
+    {
+        var saved = LoadConfigValue("DeviceId");
+        if (!string.IsNullOrWhiteSpace(saved))
+        {
+            return saved!;
+        }
+
+        var created = $"win_{machineName}_{Guid.NewGuid().ToString("N").Substring(0, 8)}";
+        SaveConfigValue("DeviceId", created);
+        return created;
     }
 
     private static string GetConfigFilePath()
@@ -644,5 +769,6 @@ public partial class MainWindow : Window
         _discoveryService.Dispose();
         _transferServer.Dispose();
         _transferClient.Dispose();
+        _updateService.Dispose();
     }
 }

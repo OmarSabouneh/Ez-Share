@@ -80,6 +80,7 @@ const State = {
   receiverPort: 53318,
   localInfo: {
     deviceName: 'Windows Device',
+    version: '2.1.0',
     ip: '127.0.0.1',
     os: 'windows',
     networkName: '',
@@ -88,6 +89,10 @@ const State = {
   },
   networkStatus: null,
   firewallStatus: null,
+  trustedDevices: [],
+  updateStatus: null,
+  updateDismissed: false,
+  autoRestartCountdownTimer: null,
   transferSummary: null
 };
 
@@ -414,6 +419,258 @@ async function triggerFirewallConfiguration() {
   }
 }
 
+// ==========================================================================
+// Saved / Trusted Devices UI (v2.1)
+// ==========================================================================
+
+function isDeviceTrusted(deviceId) {
+  if (!deviceId || !Array.isArray(State.trustedDevices)) return false;
+  const lower = String(deviceId).toLowerCase();
+  return State.trustedDevices.some(d => String(d.deviceId || '').toLowerCase() === lower);
+}
+
+function formatShortDate(isoStr) {
+  if (!isoStr) return '';
+  try {
+    const dt = new Date(isoStr);
+    if (isNaN(dt.getTime())) return '';
+    return dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  } catch {
+    return '';
+  }
+}
+
+function updateSavedDevicesBadge() {
+  const btn = document.getElementById('savedDevicesBtn');
+  const countEl = document.getElementById('savedDevicesCount');
+  const isWindows = (State.localInfo.os || '').toLowerCase() === 'windows' && !!window.ezshare.getTrustedDevices;
+  if (!btn) return;
+
+  if (!isWindows) {
+    btn.style.display = 'none';
+    return;
+  }
+
+  btn.style.display = 'inline-flex';
+  const count = Array.isArray(State.trustedDevices) ? State.trustedDevices.length : 0;
+  if (countEl) {
+    countEl.textContent = String(count);
+    countEl.style.display = count > 0 ? 'inline-flex' : 'none';
+  }
+}
+
+function renderTrustedDevicesModal() {
+  const list = document.getElementById('trustedDevicesList');
+  const clearBtn = document.getElementById('btnClearAllTrusted');
+  if (!list) return;
+
+  const devices = Array.isArray(State.trustedDevices) ? State.trustedDevices : [];
+  if (clearBtn) {
+    clearBtn.style.display = devices.length > 0 ? 'inline-flex' : 'none';
+  }
+
+  if (devices.length === 0) {
+    list.innerHTML = `
+      <div class="trusted-empty-state">
+        <p><strong>No saved devices yet.</strong></p>
+        <p>Keep <em>"Remember this device"</em> checked when entering a 4-digit pairing code to skip the code on future transfers between trusted devices.</p>
+      </div>
+    `;
+    return;
+  }
+
+  list.innerHTML = '';
+  devices.forEach(dev => {
+    const isAndroid = (dev.os || '').toLowerCase() === 'android';
+    const osIcon = isAndroid
+      ? `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>`
+      : `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>`;
+
+    const lastUsed = formatShortDate(dev.lastUsedUtc || dev.pairedAtUtc);
+    const metaText = lastUsed ? `${dev.os || 'windows'} • Last used ${lastUsed}` : `${dev.os || 'windows'}`;
+
+    const row = document.createElement('div');
+    row.className = 'trusted-device-row';
+    row.innerHTML = `
+      <div class="trusted-device-left">
+        <div class="trusted-device-icon">${osIcon}</div>
+        <div class="trusted-device-info">
+          <div class="trusted-device-name">${escapeHtml(dev.deviceName || 'Saved Device')}</div>
+          <div class="trusted-device-meta">${escapeHtml(metaText)}</div>
+          <div class="trusted-device-id">${escapeHtml(dev.deviceId)}</div>
+        </div>
+      </div>
+      <button class="trusted-remove-btn" title="Remove trusted device">Remove</button>
+    `;
+
+    row.querySelector('.trusted-remove-btn').addEventListener('click', async () => {
+      if (!window.ezshare.removeTrustedDevice) return;
+      try {
+        await window.ezshare.removeTrustedDevice(dev.deviceId);
+        showToast(`Removed ${dev.deviceName} from saved devices.`, 'info');
+      } catch (err) {
+        showToast(`Could not remove device: ${err.message}`, 'error');
+      }
+    });
+
+    list.appendChild(row);
+  });
+}
+
+async function openTrustedDevicesModal() {
+  if (!window.ezshare.getTrustedDevices) return;
+  const modal = document.getElementById('trustedDevicesModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  try {
+    State.trustedDevices = await window.ezshare.getTrustedDevices() || [];
+    updateSavedDevicesBadge();
+    renderTrustedDevicesModal();
+  } catch (err) {
+    console.error('Failed to load trusted devices:', err);
+  }
+}
+
+function closeTrustedDevicesModal() {
+  const modal = document.getElementById('trustedDevicesModal');
+  if (modal) modal.style.display = 'none';
+}
+
+// ==========================================================================
+// GitHub Auto-Update UI (v2.1)
+// ==========================================================================
+
+function stopAutoRestartCountdown() {
+  if (State.autoRestartCountdownTimer) {
+    clearInterval(State.autoRestartCountdownTimer);
+    State.autoRestartCountdownTimer = null;
+  }
+}
+
+function startAutoRestartCountdown(versionLabel) {
+  stopAutoRestartCountdown();
+  if (State.currentView === 'viewTransferActive' || State.updateDismissed) return;
+
+  let remaining = 5;
+  const bannerText = document.getElementById('updateBannerText');
+  if (bannerText) {
+    bannerText.textContent = `EzShare v${versionLabel} ready — restarting in ${remaining}s...`;
+  }
+
+  State.autoRestartCountdownTimer = setInterval(async () => {
+    if (State.currentView === 'viewTransferActive' || State.updateDismissed) {
+      stopAutoRestartCountdown();
+      if (bannerText && !State.updateDismissed) {
+        bannerText.textContent = `EzShare v${versionLabel} ready to install after transfer.`;
+      }
+      return;
+    }
+
+    remaining -= 1;
+    if (remaining <= 0) {
+      stopAutoRestartCountdown();
+      if (bannerText) bannerText.textContent = `Installing EzShare v${versionLabel} and restarting...`;
+      try {
+        await window.ezshare.installUpdate();
+      } catch (err) {
+        showToast(`Update restart failed: ${err.message}`, 'error');
+      }
+    } else if (bannerText) {
+      bannerText.textContent = `EzShare v${versionLabel} ready — restarting in ${remaining}s...`;
+    }
+  }, 1000);
+}
+
+function updateAutoUpdateUI(status) {
+  if (!status) return;
+  State.updateStatus = status;
+
+  const isWindows = (State.localInfo.os || '').toLowerCase() === 'windows' && !!window.ezshare.checkForUpdates;
+  const banner = document.getElementById('updateBanner');
+  const bannerText = document.getElementById('updateBannerText');
+  const progressTrack = document.getElementById('updateProgressTrack');
+  const progressFill = document.getElementById('updateProgressFill');
+  const actionBtn = document.getElementById('btnUpdateAction');
+  const dismissBtn = document.getElementById('btnUpdateDismiss');
+
+  const modalVer = document.getElementById('modalAppVersion');
+  const modalStatus = document.getElementById('modalUpdateStatusText');
+  const modalCheckBtn = document.getElementById('btnCheckUpdatesModal');
+  const autoToggle = document.getElementById('chkAutoUpdate');
+
+  if (modalVer && status.currentVersion) {
+    modalVer.textContent = `v${status.currentVersion}`;
+  }
+  if (autoToggle && typeof status.autoUpdateEnabled === 'boolean') {
+    autoToggle.checked = status.autoUpdateEnabled;
+  }
+  if (modalStatus && status.message) {
+    modalStatus.textContent = status.message;
+  }
+  if (modalCheckBtn) {
+    if (status.state === 'checking') {
+      modalCheckBtn.disabled = true;
+      modalCheckBtn.textContent = 'Checking GitHub...';
+    } else if (status.state === 'downloading') {
+      modalCheckBtn.disabled = true;
+      modalCheckBtn.textContent = `Downloading (${status.downloadPercent || 0}%)...`;
+    } else if (status.state === 'ready') {
+      modalCheckBtn.disabled = false;
+      modalCheckBtn.textContent = `Restart & Install v${status.latestVersion}`;
+    } else {
+      modalCheckBtn.disabled = false;
+      modalCheckBtn.textContent = 'Check for Updates';
+    }
+  }
+
+  if (!isWindows || !banner) return;
+
+  if (State.updateDismissed || status.state === 'idle' || status.state === 'checking' || status.state === 'up_to_date' || status.state === 'error') {
+    stopAutoRestartCountdown();
+    banner.style.display = 'none';
+    return;
+  }
+
+  banner.style.display = 'flex';
+  const ver = status.latestVersion || '';
+
+  if (status.state === 'available') {
+    stopAutoRestartCountdown();
+    if (bannerText) bannerText.textContent = `EzShare v${ver} is available on GitHub.`;
+    if (progressTrack) progressTrack.style.display = 'none';
+    if (actionBtn) {
+      actionBtn.style.display = 'inline-flex';
+      actionBtn.disabled = false;
+      actionBtn.textContent = 'Download & Update';
+    }
+    if (dismissBtn) dismissBtn.style.display = 'inline-flex';
+  } else if (status.state === 'downloading') {
+    stopAutoRestartCountdown();
+    const pct = status.downloadPercent || 0;
+    if (bannerText) bannerText.textContent = `Downloading EzShare v${ver}... ${pct}%`;
+    if (progressTrack) progressTrack.style.display = 'block';
+    if (progressFill) progressFill.style.width = `${pct}%`;
+    if (actionBtn) actionBtn.style.display = 'none';
+    if (dismissBtn) dismissBtn.style.display = 'inline-flex';
+  } else if (status.state === 'ready') {
+    if (progressTrack) progressTrack.style.display = 'none';
+    if (actionBtn) {
+      actionBtn.style.display = 'inline-flex';
+      actionBtn.disabled = false;
+      actionBtn.textContent = 'Restart Now';
+    }
+    if (dismissBtn) dismissBtn.style.display = 'inline-flex';
+
+    if (status.autoUpdateEnabled && State.currentView !== 'viewTransferActive') {
+      startAutoRestartCountdown(ver);
+    } else if (bannerText) {
+      bannerText.textContent = State.currentView === 'viewTransferActive'
+        ? `EzShare v${ver} is ready — install once your transfer finishes.`
+        : `EzShare v${ver} is downloaded and ready to install.`;
+    }
+  }
+}
+
 // Initialize App
 async function initApp() {
   try {
@@ -424,8 +681,15 @@ async function initApp() {
     if (State.localInfo.firewallStatus) {
       State.firewallStatus = State.localInfo.firewallStatus;
     }
+    if (Array.isArray(State.localInfo.trustedDevices)) {
+      State.trustedDevices = State.localInfo.trustedDevices;
+    }
     updateNetworkBadgeUI();
     updateFirewallUI(State.firewallStatus);
+    updateSavedDevicesBadge();
+    if (State.localInfo.updateStatus) {
+      updateAutoUpdateUI(State.localInfo.updateStatus);
+    }
   } catch (err) {
     console.error('Failed to get local info:', err);
   }
@@ -462,6 +726,8 @@ function promptPairCode(targetDevice) {
   const input = document.getElementById('pairCodeInput');
   const error = document.getElementById('pairCodeError');
   const subtitle = document.getElementById('pairModalSubtitle');
+  const rememberRow = document.getElementById('rememberDeviceRow');
+  const rememberChk = document.getElementById('chkRememberDevice');
   if (!modal || !input) return;
 
   if (subtitle) {
@@ -469,6 +735,15 @@ function promptPairCode(targetDevice) {
   }
   input.value = '';
   if (error) error.style.display = 'none';
+
+  const canTrust = (State.localInfo.os || '').toLowerCase() === 'windows' && !!targetDevice.supportsTrust;
+  if (rememberRow) {
+    rememberRow.style.display = canTrust ? 'flex' : 'none';
+  }
+  if (rememberChk) {
+    rememberChk.checked = canTrust;
+  }
+
   modal.style.display = 'flex';
   setTimeout(() => input.focus(), 80);
 }
@@ -482,6 +757,8 @@ function hidePairCodeModal() {
 async function confirmPairCode() {
   const input = document.getElementById('pairCodeInput');
   const error = document.getElementById('pairCodeError');
+  const rememberChk = document.getElementById('chkRememberDevice');
+  const rememberRow = document.getElementById('rememberDeviceRow');
   const code = input ? input.value.trim() : '';
 
   if (!code || code.length !== 4 || !/^\d{4}$/.test(code)) {
@@ -492,11 +769,12 @@ async function confirmPairCode() {
     return;
   }
 
+  const shouldRemember = !!(rememberRow && rememberRow.style.display !== 'none' && rememberChk && rememberChk.checked);
   const target = _pendingDevice;
   hidePairCodeModal();
 
   if (target) {
-    await initiateTransferToDevice(target, code);
+    await initiateTransferToDevice(target, code, shouldRemember);
   }
 }
 
@@ -648,6 +926,72 @@ function setupEventListeners() {
   document.getElementById('btnApplyFirewallModal')?.addEventListener('click', () => {
     triggerFirewallConfiguration();
   });
+
+  // 10. Saved Devices Modal Actions
+  document.getElementById('savedDevicesBtn')?.addEventListener('click', () => {
+    openTrustedDevicesModal();
+  });
+
+  document.getElementById('btnCloseTrustedModal')?.addEventListener('click', closeTrustedDevicesModal);
+  document.getElementById('btnDoneTrustedModal')?.addEventListener('click', closeTrustedDevicesModal);
+
+  document.getElementById('trustedDevicesModal')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'trustedDevicesModal') {
+      closeTrustedDevicesModal();
+    }
+  });
+
+  document.getElementById('btnClearAllTrusted')?.addEventListener('click', async () => {
+    if (!window.ezshare.clearTrustedDevices) return;
+    try {
+      await window.ezshare.clearTrustedDevices();
+      showToast('All saved devices removed.', 'info');
+    } catch (err) {
+      showToast(`Failed to clear saved devices: ${err.message}`, 'error');
+    }
+  });
+
+  // 11. GitHub Auto-Update Banner & Modal Actions
+  document.getElementById('btnUpdateAction')?.addEventListener('click', async () => {
+    if (!State.updateStatus) return;
+    if (State.updateStatus.state === 'available' && window.ezshare.downloadUpdate) {
+      await window.ezshare.downloadUpdate();
+    } else if (State.updateStatus.state === 'ready' && window.ezshare.installUpdate) {
+      stopAutoRestartCountdown();
+      await window.ezshare.installUpdate();
+    }
+  });
+
+  document.getElementById('btnUpdateDismiss')?.addEventListener('click', () => {
+    State.updateDismissed = true;
+    stopAutoRestartCountdown();
+    const banner = document.getElementById('updateBanner');
+    if (banner) banner.style.display = 'none';
+  });
+
+  document.getElementById('btnCheckUpdatesModal')?.addEventListener('click', async () => {
+    if (!window.ezshare.checkForUpdates) return;
+    if (State.updateStatus && State.updateStatus.state === 'ready' && window.ezshare.installUpdate) {
+      stopAutoRestartCountdown();
+      await window.ezshare.installUpdate();
+      return;
+    }
+    State.updateDismissed = false;
+    const res = await window.ezshare.checkForUpdates();
+    if (res && res.state === 'up_to_date') {
+      showToast(res.message || 'You are on the latest version.', 'success');
+    } else if (res && res.state === 'error') {
+      showToast(res.message || 'Update check failed.', 'error');
+    }
+  });
+
+  document.getElementById('chkAutoUpdate')?.addEventListener('change', async (e) => {
+    if (!window.ezshare.setAutoUpdateEnabled) return;
+    const enabled = !!e.target.checked;
+    await window.ezshare.setAutoUpdateEnabled(enabled);
+    if (!enabled) stopAutoRestartCountdown();
+    showToast(enabled ? 'GitHub auto-update enabled.' : 'GitHub auto-update disabled.', 'info');
+  });
 }
 
 // Start Receiver Engine
@@ -758,39 +1102,48 @@ function renderDiscoveredDevices(devices) {
   if (emptyNotice) emptyNotice.style.display = 'none';
 
   devices.forEach(device => {
+    const trusted = isDeviceTrusted(device.id);
     const card = document.createElement('div');
-    card.className = 'device-card';
+    card.className = `device-card${trusted ? ' trusted-device' : ''}`;
 
     const isAndroid = (device.os || '').toLowerCase() === 'android';
     const osIcon = isAndroid 
       ? `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>`
       : `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>`;
 
+    const trustBadge = trusted ? `<span class="device-trusted-pill">✓ Saved • No Code</span>` : '';
+    const actionLabel = trusted ? 'Send Instantly &rarr;' : 'Send Files &rarr;';
+
     card.innerHTML = `
       <div class="device-card-top">
         <div class="device-avatar">${osIcon}</div>
         <div class="device-details">
-          <h4>${device.name}</h4>
-          <span class="device-os-tag">${device.os || 'Device'}</span>
+          <h4>${escapeHtml(device.name)}</h4>
+          <span class="device-os-tag">${escapeHtml(device.os || 'Device')}</span>
         </div>
+        ${trustBadge}
       </div>
-      <div class="device-ip-info">${device.ip}:${device.port}</div>
+      <div class="device-ip-info">${escapeHtml(device.ip)}:${device.port}</div>
       <div class="device-send-action">
-        <span>Send Files &rarr;</span>
+        <span>${actionLabel}</span>
       </div>
     `;
 
-    // Click prompts pairing code modal instead of immediate unauthenticated send
+    // Saved trusted devices skip the 4-digit pairing code modal; untrusted devices prompt for code
     card.addEventListener('click', () => {
-      promptPairCode(device);
+      if (trusted) {
+        initiateTransferToDevice(device, '', false);
+      } else {
+        promptPairCode(device);
+      }
     });
 
     grid.appendChild(card);
   });
 }
 
-// Initiate Transfer from Sender with 4-Digit Security Code
-async function initiateTransferToDevice(targetDevice, pairCode) {
+// Initiate Transfer from Sender with 4-Digit Security Code (or Saved Trust Token)
+async function initiateTransferToDevice(targetDevice, pairCode, rememberDevice = false) {
   resetTransferUI();
   const transferTitle = document.getElementById('transferTitle');
   const transferTargetSub = document.getElementById('transferTargetSub');
@@ -800,12 +1153,21 @@ async function initiateTransferToDevice(targetDevice, pairCode) {
   switchView('viewTransferActive');
 
   try {
-    await window.ezshare.sendFiles(targetDevice, State.stagedFiles, pairCode);
+    await window.ezshare.sendFiles(targetDevice, State.stagedFiles, pairCode, rememberDevice);
   } catch (err) {
     const msg = err.message || String(err);
-    showToast(`Transfer error: ${msg}`, 'error');
     resetTransferUI();
     switchView('viewSenderDiscovery');
+
+    if (msg.startsWith('TRUST_REVOKED:')) {
+      const cleanMsg = msg.replace('TRUST_REVOKED:', '').trim();
+      showToast(cleanMsg || 'Saved trust was removed on receiver. Please enter the 4-digit code.', 'info');
+      renderDiscoveredDevices(State.discoveredDevices);
+      promptPairCode(targetDevice);
+      return;
+    }
+
+    showToast(`Transfer error: ${msg}`, 'error');
   }
 }
 
@@ -879,6 +1241,7 @@ function setupIPCListeners() {
   if (window.ezshare.onTransferFailed) {
     window.ezshare.onTransferFailed((data) => {
       const reason = (data && data.reason) ? data.reason : 'Transfer failed.';
+      if (String(reason).startsWith('TRUST_REVOKED:')) return;
       showToast(reason, 'error');
       resetTransferUI();
       if (State.mode === 'receiver') {
@@ -965,6 +1328,28 @@ function setupIPCListeners() {
   if (window.ezshare.onFirewallStatusUpdated) {
     window.ezshare.onFirewallStatusUpdated((fwStatus) => {
       updateFirewallUI(fwStatus);
+    });
+  }
+
+  // Live trusted/saved devices updates (Windows)
+  if (window.ezshare.onTrustedDevicesUpdated) {
+    window.ezshare.onTrustedDevicesUpdated((devices) => {
+      State.trustedDevices = Array.isArray(devices) ? devices : [];
+      updateSavedDevicesBadge();
+      const modal = document.getElementById('trustedDevicesModal');
+      if (modal && modal.style.display === 'flex') {
+        renderTrustedDevicesModal();
+      }
+      if (State.currentView === 'viewSenderDiscovery') {
+        renderDiscoveredDevices(State.discoveredDevices);
+      }
+    });
+  }
+
+  // Live GitHub auto-update status updates (Windows)
+  if (window.ezshare.onUpdateStatusUpdated) {
+    window.ezshare.onUpdateStatusUpdated((status) => {
+      updateAutoUpdateUI(status);
     });
   }
 }

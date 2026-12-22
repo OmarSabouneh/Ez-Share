@@ -30,6 +30,9 @@ public class DeviceInfo
     [JsonPropertyName("port")]
     public int Port { get; set; } = 53318;
 
+    [JsonPropertyName("supportsTrust")]
+    public bool SupportsTrust { get; set; }
+
     [JsonIgnore]
     public DateTime LastSeen { get; set; } = DateTime.UtcNow;
 }
@@ -319,7 +322,8 @@ public class DiscoveryService : IDisposable
                             name = DeviceName,
                             os = "windows",
                             ip = matchingIp,
-                            port = _receiverPort
+                            port = _receiverPort,
+                            supportsTrust = true
                         }
                     };
 
