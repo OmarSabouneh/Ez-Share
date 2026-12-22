@@ -51,7 +51,6 @@ public partial class MainWindow : Window
             {
                 var bmp = new System.Windows.Media.Imaging.BitmapImage(new Uri(iconPath));
                 Icon = bmp;
-                TitleBarIcon.Source = bmp;
             }
         }
         catch { }
@@ -245,6 +244,22 @@ public partial class MainWindow : Window
                 downloadUpdate: () => callNative('downloadUpdate'),
                 installUpdate: () => callNative('installUpdate'),
                 setAutoUpdateEnabled: (enabled) => callNative('setAutoUpdateEnabled', !!enabled),
+                setTheme: (themeMeta) => callNative('setTheme', themeMeta),
+                resolveDroppedFiles: (fileList) => new Promise((resolve, reject) => {
+                    try {
+                        const id = ++_reqId;
+                        _pending[id] = { resolve, reject };
+                        const arr = Array.from(fileList || []);
+                        if (window.chrome.webview.postMessageWithAdditionalObjects) {
+                            window.chrome.webview.postMessageWithAdditionalObjects({ id, action: 'resolveDroppedFiles' }, arr);
+                        } else {
+                            delete _pending[id];
+                            resolve([]);
+                        }
+                    } catch (err) {
+                        resolve([]);
+                    }
+                }),
                 startDiscovery: () => callNative('startDiscovery'),
                 stopDiscovery: () => callNative('stopDiscovery'),
                 sendFiles: (targetDevice, files, pairCode, rememberDevice) => callNative('sendFiles', { targetDevice, files, pairCode, rememberDevice: !!rememberDevice }),
@@ -458,6 +473,15 @@ public partial class MainWindow : Window
                         result = _updateService.GetStatus();
                         break;
 
+                    case "setTheme":
+                        ApplyNativeThemeChrome(payload);
+                        result = true;
+                        break;
+
+                    case "resolveDroppedFiles":
+                        result = HandleDroppedFiles(e.AdditionalObjects);
+                        break;
+
                     case "getNetworkStatus":
                         result = _discoveryService.GetCurrentNetworkStatus();
                         break;
@@ -587,6 +611,72 @@ public partial class MainWindow : Window
             var resJson = JsonSerializer.Serialize(result);
             var errJson = JsonSerializer.Serialize(error);
             await WebView.CoreWebView2.ExecuteScriptAsync($"window.__ezshare_resolve({id}, {resJson}, {errJson});");
+        }
+        catch { }
+    }
+
+    private List<object> HandleDroppedFiles(IReadOnlyList<object>? additionalObjects)
+    {
+        var list = new List<object>();
+        if (additionalObjects == null) return list;
+
+        foreach (var obj in additionalObjects)
+        {
+            try
+            {
+                if (obj is CoreWebView2File file && !string.IsNullOrWhiteSpace(file.Path) && File.Exists(file.Path))
+                {
+                    var fi = new FileInfo(file.Path);
+                    list.Add(new
+                    {
+                        path = file.Path,
+                        name = fi.Name,
+                        size = fi.Length
+                    });
+                }
+            }
+            catch { }
+        }
+        return list;
+    }
+
+    private void ApplyNativeThemeChrome(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object) return;
+        try
+        {
+            void SetBrush(string resourceKey, string propName)
+            {
+                if (payload.TryGetProperty(propName, out var el))
+                {
+                    var hex = el.GetString();
+                    if (!string.IsNullOrWhiteSpace(hex))
+                    {
+                        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
+                        Resources[resourceKey] = new System.Windows.Media.SolidColorBrush(color);
+                    }
+                }
+            }
+
+            SetBrush("WindowBgBrush", "bg");
+            SetBrush("TitleBarBgBrush", "surface");
+            SetBrush("TitleBarBorderBrush", "border");
+            SetBrush("TitleBarFgBrush", "text");
+            SetBrush("TitleBarMutedBrush", "muted");
+            SetBrush("TitleBarHoverBrush", "surfaceHover");
+            SetBrush("TitleBarPressBrush", "border");
+            SetBrush("TitleBarBadgeBgBrush", "bg");
+            SetBrush("TitleBarAccentBrush", "primary");
+            SetBrush("TitleBarAccentFgBrush", "primaryText");
+
+            if (payload.TryGetProperty("id", out var idEl))
+            {
+                var themeId = idEl.GetString();
+                if (!string.IsNullOrWhiteSpace(themeId))
+                {
+                    SaveConfigValue("ThemeId", themeId!);
+                }
+            }
         }
         catch { }
     }

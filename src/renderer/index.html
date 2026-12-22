@@ -2,407 +2,518 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>EzShare - LAN File Transfer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>EzShare — Local File Transfer</title>
+  <script src="themes.js"></script>
   <link rel="stylesheet" href="styles.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
-  <div class="app-container">
-    <!-- Top Bar -->
-    <header class="app-header">
-      <div class="brand">
-        <div class="brand-icon">
-          <span style="font-weight: 800; font-size: 1.25rem; letter-spacing: -1px; display: flex; align-items: baseline;"><span style="color: #22D3EE;">e</span><span style="color: #FFFFFF;">Z</span></span>
-        </div>
-        <div class="brand-text">
-          <span class="brand-title">EzShare</span>
-          <span class="brand-subtitle">Local LAN Peer Transfer</span>
+  <div class="app-shell">
+
+    <!-- ====================================================================
+         DESKTOP LEFT SIDEBAR (>= 760px)
+         ==================================================================== -->
+    <aside class="sidebar" id="desktopSidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">eZ</div>
+        <div class="brand-meta">
+          <span class="brand-name">EzShare</span>
+          <span class="brand-sub">Direct LAN Transfer</span>
         </div>
       </div>
 
-      <div class="header-status-group">
-        <button class="saved-devices-badge" id="savedDevicesBtn" style="display: none;" title="Manage remembered trusted devices">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <nav class="sidebar-nav" aria-label="Primary Navigation">
+        <button class="nav-item active" data-tab="send">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="22" y1="2" x2="11" y2="13"></line>
+            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          </svg>
+          <span>Send</span>
+        </button>
+
+        <button class="nav-item" data-tab="receive">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Receive</span>
+          <span class="nav-live-dot" id="sidebarRecvLiveDot" style="display: none;"></span>
+        </button>
+
+        <button class="nav-item" data-tab="saved" id="navSavedDesktop">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
             <circle cx="9" cy="7" r="4"></circle>
             <polyline points="16 11 18 13 22 9"></polyline>
           </svg>
           <span>Saved</span>
-          <span class="saved-count-pill" id="savedDevicesCount" style="display: none;">0</span>
+          <span class="nav-count" id="sidebarSavedCount" style="display: none;">0</span>
         </button>
 
-        <button class="firewall-badge" id="firewallBadge" style="display: none;" title="Windows Firewall status for local transfers">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        <button class="nav-item" data-tab="network" id="navNetworkDesktop">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
+            <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+            <line x1="12" y1="20" x2="12.01" y2="20"></line>
           </svg>
-          <span id="firewallBadgeText">Firewall</span>
+          <span>Network</span>
+          <span class="nav-warn-dot" id="sidebarFirewallWarnDot" style="display: none;"></span>
         </button>
 
-        <button class="network-badge" id="networkBadge" title="Click to inspect active network and ignored VPNs">
-          <span class="pulse-dot" id="networkStatusDot"></span>
-          <span id="networkIpText">Detecting LAN...</span>
-          <svg class="network-chevron" id="networkChevron" style="display: none;" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="6 9 12 15 18 9"></polyline>
+        <button class="nav-item" data-tab="themes">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+            <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+            <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+            <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
           </svg>
+          <span>Themes</span>
         </button>
-      </div>
-    </header>
+      </nav>
 
-    <!-- Auto-Update Banner (Windows) -->
-    <div id="updateBanner" class="update-banner" style="display: none;">
-      <div class="update-banner-left">
-        <span class="update-banner-dot"></span>
-        <div class="update-banner-copy">
-          <span id="updateBannerText">A new EzShare update is available.</span>
-          <div id="updateProgressTrack" class="update-progress-track" style="display: none;">
-            <div id="updateProgressFill" class="update-progress-fill" style="width: 0%;"></div>
+      <!-- Sidebar Footer: Device Identity & Active LAN -->
+      <button class="sidebar-device-card" id="sidebarDeviceCard" title="Inspect active LAN & Firewall">
+        <div class="sidebar-device-top">
+          <span class="status-dot" id="sidebarNetDot"></span>
+          <span class="sidebar-device-name" id="sidebarDeviceName">This Device</span>
+        </div>
+        <div class="sidebar-device-net mono" id="sidebarNetText">Detecting LAN...</div>
+      </button>
+    </aside>
+
+    <!-- ====================================================================
+         MAIN COLUMN (Mobile Header + Alert Banners + Views + Mobile Bottom Nav)
+         ==================================================================== -->
+    <div class="main-column">
+
+      <!-- Mobile Compact Top Bar (< 760px) -->
+      <header class="mobile-header">
+        <div class="mobile-brand">
+          <div class="brand-mark sm">eZ</div>
+          <span class="brand-name">EzShare</span>
+        </div>
+        <div class="mobile-net-pill" id="mobileNetPill">
+          <span class="status-dot" id="mobileNetDot"></span>
+          <span class="mono" id="mobileNetText">Detecting...</span>
+        </div>
+      </header>
+
+      <!-- Auto-Update Banner (Windows only, shown when update available/downloading/ready) -->
+      <div id="updateBanner" class="system-banner update-banner" style="display: none;">
+        <div class="banner-left">
+          <span class="banner-indicator primary"></span>
+          <div class="banner-copy">
+            <span id="updateBannerText">A new EzShare update is available.</span>
+            <div id="updateProgressTrack" class="inline-progress-track" style="display: none;">
+              <div id="updateProgressFill" class="inline-progress-fill" style="width: 0%;"></div>
+            </div>
           </div>
         </div>
+        <div class="banner-actions">
+          <button class="btn btn-primary btn-xs" id="btnUpdateAction">Update Now</button>
+          <button class="btn btn-ghost btn-xs" id="btnUpdateDismiss">Later</button>
+        </div>
       </div>
-      <div class="update-banner-actions">
-        <button class="update-primary-btn" id="btnUpdateAction">Update Now</button>
-        <button class="update-dismiss-btn" id="btnUpdateDismiss">Later</button>
+
+      <!-- Firewall Alert Bar (Windows only — automatically hidden once configured!) -->
+      <div id="firewallAlertBar" class="system-banner warn-banner" style="display: none;">
+        <div class="banner-left">
+          <span class="banner-indicator warn"></span>
+          <span id="firewallAlertText">Windows Firewall exception is not configured for local transfers.</span>
+        </div>
+        <div class="banner-actions">
+          <button class="btn btn-warn btn-xs" id="btnQuickAllowFirewall">Allow Local Firewall</button>
+        </div>
       </div>
+
+      <!-- Main Scrollable Viewport -->
+      <main class="workspace-viewport">
+
+        <!-- ================================================================
+             VIEW: SEND (Dropzone + File Queue + Live Nearby Receivers)
+             ================================================================ -->
+        <section id="viewSend" class="view active">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Send Files</h1>
+              <p class="page-sub">Select or drop files, then choose a receiver on your local network.</p>
+            </div>
+            <div class="page-head-actions">
+              <button class="btn btn-secondary btn-sm" id="btnClearStaged" style="display: none;">Clear</button>
+              <button class="btn btn-primary btn-sm" id="btnPickFiles">+ Select Files</button>
+            </div>
+          </div>
+
+          <div class="send-grid">
+            <!-- Left Panel: Dropzone & Staged Queue -->
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-label">Files to Send</span>
+                <span class="panel-meta mono" id="stagedSummaryText">0 files</span>
+              </div>
+
+              <!-- Empty Dropzone -->
+              <div class="dropzone" id="fileDropzone">
+                <div class="dropzone-icon">
+                  <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                  </svg>
+                </div>
+                <div class="dropzone-title" id="dropzoneTitle">Drop files here or click to browse</div>
+                <div class="dropzone-hint">Direct peer-to-peer LAN streaming • No size limit</div>
+              </div>
+
+              <!-- Populated Staged List -->
+              <div class="file-queue" id="stagedFilesList" style="display: none;"></div>
+            </div>
+
+            <!-- Right Panel: Live Nearby Receivers -->
+            <div class="panel">
+              <div class="panel-head">
+                <div class="panel-head-left">
+                  <span class="panel-label">Nearby Receivers</span>
+                  <span class="scan-pill" id="scanStatusPill" style="display: none;">
+                    <span class="spinner-xs"></span>
+                    <span>Scanning</span>
+                  </span>
+                </div>
+                <button class="btn btn-ghost btn-xs" id="btnToggleScan">Scan</button>
+              </div>
+
+              <div class="devices-list" id="discoveredDevicesList">
+                <div class="empty-box" id="emptyDevicesBox">
+                  <div class="empty-title" id="emptyDevicesTitle">Select files to scan for receivers</div>
+                  <div class="empty-desc" id="emptyDevicesDesc">Make sure the other device has switched to the <strong>Receive</strong> tab on the same Wi-Fi or Ethernet network.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW: RECEIVE (Beacon Toggle + 4-Digit Code + Save Location)
+             ================================================================ -->
+        <section id="viewReceive" class="view">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Receive Files</h1>
+              <p class="page-sub">Your device is only visible on the network while receiving is active.</p>
+            </div>
+            <div class="page-head-actions">
+              <button class="btn btn-secondary btn-sm" id="btnToggleReceive">Start Receiving</button>
+            </div>
+          </div>
+
+          <div class="receive-grid">
+            <!-- Status & Network Card -->
+            <div class="panel receive-status-panel">
+              <div class="receive-state-row">
+                <div class="receive-state-badge" id="receiveStateBadge">
+                  <span class="status-dot muted" id="receiveStateDot"></span>
+                  <span id="receiveStateLabel">Offline • Hidden</span>
+                </div>
+                <span class="net-chip mono" id="receiverNetworkChip">--</span>
+              </div>
+
+              <h2 class="receive-device-title" id="receiverDeviceNameText">This Device</h2>
+              <p class="receive-helper" id="receiveHelperText">Turn on receiving to make this device discoverable to nearby senders on your LAN.</p>
+
+              <!-- 4-Digit Security Pairing Code -->
+              <div class="pair-code-panel" id="receiverCodePanel">
+                <div class="pair-code-top">
+                  <span class="panel-label">Security Pairing Code</span>
+                  <button class="btn btn-ghost btn-xs" id="btnCopyPairCode" style="display: none;">Copy</button>
+                </div>
+                <div class="code-digits mono">
+                  <span class="code-digit" id="codeDigit1">-</span>
+                  <span class="code-digit" id="codeDigit2">-</span>
+                  <span class="code-digit" id="codeDigit3">-</span>
+                  <span class="code-digit" id="codeDigit4">-</span>
+                </div>
+                <p class="code-footnote">New senders enter this code once. Saved devices connect automatically.</p>
+              </div>
+            </div>
+
+            <!-- Save Location Card -->
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-label">Destination Folder</span>
+              </div>
+              <div class="folder-box">
+                <div class="folder-path mono" id="receiverSavePathText">Downloads/EzShare</div>
+                <div class="folder-actions">
+                  <button class="btn btn-secondary btn-sm" id="btnChangeReceiverPath">Change Folder</button>
+                  <button class="btn btn-ghost btn-sm" id="btnOpenCurrentSaveDir">Open</button>
+                </div>
+              </div>
+              <p class="panel-note">Incoming files stream straight to disk with automatic cleanup if a transfer is cancelled.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW: SAVED DEVICES (Trusted Peers Management)
+             ================================================================ -->
+        <section id="viewSaved" class="view">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Saved Devices</h1>
+              <p class="page-sub">Trusted devices exchange files without entering a 4-digit pairing code.</p>
+            </div>
+            <div class="page-head-actions">
+              <button class="btn btn-danger btn-sm" id="btnClearAllTrusted" style="display: none;">Remove All</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="trusted-list" id="trustedDevicesList"></div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW: NETWORK, FIREWALL & UPDATES (Windows)
+             ================================================================ -->
+        <section id="viewNetwork" class="view">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Network &amp; System</h1>
+              <p class="page-sub">Real LAN adapter selection, ignored VPNs, local firewall, and GitHub updates.</p>
+            </div>
+            <div class="page-head-actions">
+              <button class="btn btn-secondary btn-sm" id="btnRefreshNetworks">Refresh</button>
+            </div>
+          </div>
+
+          <div class="settings-stack">
+            <!-- Active & Available LAN Adapters -->
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-label">Active Local Network Adapters</span>
+                <span class="panel-meta">Click an adapter to switch</span>
+              </div>
+              <div class="adapter-list" id="availableAdaptersList"></div>
+            </div>
+
+            <!-- Ignored VPN / Virtual Adapters -->
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-label">Ignored VPN &amp; Virtual Adapters</span>
+                <span class="panel-meta">Excluded automatically</span>
+              </div>
+              <div class="ignored-list" id="ignoredAdaptersList"></div>
+            </div>
+
+            <!-- Firewall + Auto-Update Two-Column Grid -->
+            <div class="two-col-grid">
+              <div class="panel">
+                <div class="panel-head">
+                  <span class="panel-label">Windows Firewall</span>
+                  <span class="status-tag" id="modalFirewallPill">Checking...</span>
+                </div>
+                <p class="panel-note" id="modalFirewallDesc">Allows UDP 53317 (Discovery) and TCP 53318-53327 (Transfer) on LocalSubnet only.</p>
+                <div class="panel-footer-action">
+                  <button class="btn btn-secondary btn-sm" id="btnApplyFirewallModal">Add / Repair Local Firewall</button>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <span class="panel-label">GitHub Auto-Update (<span class="mono" id="modalAppVersion">v3.0.0</span>)</span>
+                  <label class="toggle-inline">
+                    <input type="checkbox" id="chkAutoUpdate" checked />
+                    <span>Auto</span>
+                  </label>
+                </div>
+                <p class="panel-note" id="modalUpdateStatusText">Checks GitHub Releases on startup for newer Windows versions.</p>
+                <div class="panel-footer-action">
+                  <button class="btn btn-secondary btn-sm" id="btnCheckUpdatesModal">Check for Updates</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW: THEMES (16 Handcrafted Palettes — Dark & Light)
+             ================================================================ -->
+        <section id="viewThemes" class="view">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Appearance</h1>
+              <p class="page-sub">Choose from 16 handcrafted palettes. Window and system chrome update live.</p>
+            </div>
+            <div class="page-head-actions">
+              <span class="active-theme-chip" id="activeThemeChip">Obsidian &amp; Vermilion</span>
+            </div>
+          </div>
+
+          <div class="theme-group">
+            <div class="theme-group-title">Dark Palettes (8)</div>
+            <div class="themes-grid" id="darkThemesGrid"></div>
+          </div>
+
+          <div class="theme-group">
+            <div class="theme-group-title">Light Palettes (8)</div>
+            <div class="themes-grid" id="lightThemesGrid"></div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW: ACTIVE TRANSFER (Focused Live Telemetry + Speed Sparkline)
+             ================================================================ -->
+        <section id="viewTransferActive" class="view">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title" id="transferTitle">Transferring Files...</h1>
+              <p class="page-sub" id="transferTargetSub">Direct peer-to-peer LAN stream</p>
+            </div>
+            <div class="page-head-actions">
+              <button class="btn btn-danger btn-sm" id="btnCancelTransfer">Cancel Transfer</button>
+            </div>
+          </div>
+
+          <div class="panel transfer-panel">
+            <div class="metrics-grid">
+              <div class="metric-tile">
+                <span class="metric-label">Throughput</span>
+                <span class="metric-value primary mono" id="metricSpeed">0.0 MB/s</span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">Remaining</span>
+                <span class="metric-value mono" id="metricEta">Calculating...</span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">Files</span>
+                <span class="metric-value mono" id="metricFilesProgress">0 / 0</span>
+              </div>
+            </div>
+
+            <!-- Real-time Throughput Sparkline -->
+            <div class="sparkline-box">
+              <canvas id="speedSparkline" width="600" height="72"></canvas>
+            </div>
+
+            <!-- Progress Track -->
+            <div class="progress-block">
+              <div class="progress-track">
+                <div class="progress-fill" id="progressBarFill" style="width: 0%;"></div>
+              </div>
+              <div class="progress-meta mono">
+                <span id="progressBytesText">0 B / 0 B</span>
+                <span id="progressPercentText" class="progress-pct">0%</span>
+              </div>
+            </div>
+
+            <div class="active-file-bar">
+              <span class="spinner-xs"></span>
+              <span class="active-file-name mono" id="currentFileNameText">Initializing session...</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW: TRANSFER COMPLETE
+             ================================================================ -->
+        <section id="viewTransferComplete" class="view">
+          <div class="panel complete-panel">
+            <div class="complete-icon">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            </div>
+            <h1 class="complete-title">Transfer Complete</h1>
+            <p class="complete-sub" id="completeSubtitle">All files transferred successfully.</p>
+
+            <div class="complete-stats" id="completeStatsBox"></div>
+
+            <div class="complete-actions">
+              <button class="btn btn-secondary" id="btnOpenSaveDirectory">Open Folder</button>
+              <button class="btn btn-primary" id="btnReturnHome">Done</button>
+            </div>
+          </div>
+        </section>
+
+      </main>
+
+      <!-- Mobile Bottom Navigation Bar (< 760px) -->
+      <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
+        <button class="mobile-tab active" data-tab="send">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="22" y1="2" x2="11" y2="13"></line>
+            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          </svg>
+          <span>Send</span>
+        </button>
+
+        <button class="mobile-tab" data-tab="receive">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Receive</span>
+        </button>
+
+        <button class="mobile-tab" data-tab="saved">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <polyline points="16 11 18 13 22 9"></polyline>
+          </svg>
+          <span>Saved</span>
+        </button>
+
+        <button class="mobile-tab" data-tab="themes">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+            <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+            <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+            <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+          </svg>
+          <span>Themes</span>
+        </button>
+      </nav>
+
     </div>
-
-    <!-- Main Content Area -->
-    <main class="content-viewport">
-
-      <!-- VIEW 1: HOME (Choice to Send or Receive) -->
-      <section id="viewHome" class="view active">
-        <div class="hero-section">
-          <h1 class="hero-title">Ultra-Fast Local File Sharing</h1>
-          <p class="hero-desc">Send and receive files between Windows and Mobile devices on your local Wi-Fi. Direct peer-to-peer streaming with zero cloud limits.</p>
-        </div>
-
-        <div class="mode-cards-grid">
-          <!-- Send Mode Card -->
-          <div class="mode-card send-card" id="btnChooseSend">
-            <div class="card-icon send-icon">
-              <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="22" y1="2" x2="11" y2="13"></line>
-                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-              </svg>
-            </div>
-            <div class="card-content">
-              <h3>Send</h3>
-            </div>
-          </div>
-
-          <!-- Receive Mode Card -->
-          <div class="mode-card receive-card" id="btnChooseReceive">
-            <div class="card-icon receive-icon">
-              <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" y1="15" x2="12" y2="3"></line>
-              </svg>
-            </div>
-            <div class="card-content">
-              <h3>Receive</h3>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- VIEW 2: SENDER STAGING (Selected Files List) -->
-      <section id="viewSenderFiles" class="view">
-        <div class="view-header">
-          <button class="nav-back-btn" id="btnBackFromStaging">&larr; Back</button>
-          <div class="header-titles">
-            <h2>Staged Files</h2>
-            <span class="file-summary-badge" id="stagingSummaryBadge">0 files (0 MB)</span>
-          </div>
-          <button class="secondary-btn" id="btnAddMoreFiles">+ Add More</button>
-        </div>
-
-        <div class="files-list-container" id="stagingFilesList">
-          <!-- Dynamically populated file rows -->
-        </div>
-
-        <div class="view-footer">
-          <button class="primary-btn pulse-glow" id="btnProceedToDiscovery">
-            Find Devices on Network &rarr;
-          </button>
-        </div>
-      </section>
-
-      <!-- VIEW 3: SENDER DISCOVERY (Radar & Available Devices) -->
-      <section id="viewSenderDiscovery" class="view">
-        <div class="view-header">
-          <button class="nav-back-btn" id="btnBackFromDiscovery">&larr; Files</button>
-          <div class="header-titles">
-            <h2>Available Devices</h2>
-            <p class="subtitle">Looking for devices in "Receive" mode on your network</p>
-          </div>
-          <div class="radar-status-badge">
-            <span class="radar-spinner"></span>
-            <span>Scanning LAN...</span>
-          </div>
-        </div>
-
-        <!-- Radar Animation Banner -->
-        <div class="radar-scanner-box">
-          <div class="radar-circle circle-1"></div>
-          <div class="radar-circle circle-2"></div>
-          <div class="radar-circle circle-3"></div>
-          <div class="radar-sweep"></div>
-          <div class="radar-center-dot"></div>
-        </div>
-
-        <div class="devices-grid" id="discoveredDevicesGrid">
-          <!-- Empty State -->
-          <div class="empty-devices" id="emptyDevicesNotice">
-            <div class="empty-icon">
-              <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8">
-                <circle cx="12" cy="12" r="10"></circle>
-                <path d="M12 6v6l4 2"></path>
-              </svg>
-            </div>
-            <h4>Waiting for Receiver...</h4>
-            <p>Ensure the other device (Windows or Mobile) has selected <strong>Receive</strong> and picked a destination folder.</p>
-          </div>
-          <!-- Device cards dynamically inserted here -->
-        </div>
-      </section>
-
-      <!-- VIEW 4: RECEIVER READY (Visible & Waiting) -->
-      <section id="viewReceiverReady" class="view">
-        <div class="view-header">
-          <button class="nav-back-btn" id="btnStopReceiver">&larr; Stop & Exit</button>
-          <div class="header-titles">
-            <h2>Ready to Receive</h2>
-            <p class="subtitle">Your device is now visible to senders on this network</p>
-          </div>
-        </div>
-
-        <div class="receiver-beacon-card">
-          <div class="beacon-visual">
-            <div class="beacon-ring ring-1"></div>
-            <div class="beacon-ring ring-2"></div>
-            <div class="beacon-core">
-              <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                <polyline points="9 12 11 14 15 10"></polyline>
-              </svg>
-            </div>
-          </div>
-
-          <div class="beacon-status-text">
-            <h3 id="receiverDeviceNameText">This Device</h3>
-            <span class="badge-online">Active Beacon &bull; Visible</span>
-            <div class="receiver-network-pill" id="receiverNetworkText">Detecting network...</div>
-          </div>
-
-          <!-- 4-Digit Pairing Code Display -->
-          <div class="pair-code-display-box">
-            <span class="pair-code-badge-label">SECURITY PAIRING CODE</span>
-            <div class="pair-code-digits" id="receiverPairCodeContainer">
-              <span class="code-box" id="codeDigit1">-</span>
-              <span class="code-box" id="codeDigit2">-</span>
-              <span class="code-box" id="codeDigit3">-</span>
-              <span class="code-box" id="codeDigit4">-</span>
-            </div>
-            <span class="pair-code-desc">Senders must input this 4-digit code before transferring</span>
-          </div>
-
-          <div class="receiver-path-box">
-            <div class="path-info">
-              <span class="path-label">Destination Folder:</span>
-              <span class="path-value" id="receiverSavePathText">C:\Users\...</span>
-            </div>
-            <button class="small-btn" id="btnChangeReceiverPath">Change Folder</button>
-          </div>
-
-          <p class="beacon-help">Senders on the same Wi-Fi can now select this device to send files directly.</p>
-        </div>
-      </section>
-
-      <!-- VIEW 5: ACTIVE TRANSFER (Live Speedometer & Progress) -->
-      <section id="viewTransferActive" class="view">
-        <div class="view-header">
-          <div class="header-titles">
-            <h2 id="transferTitle">Transferring Files...</h2>
-            <p class="subtitle" id="transferTargetSub">Streaming peer-to-peer</p>
-          </div>
-        </div>
-
-        <div class="transfer-dashboard">
-          <!-- Speedometer & Progress Circle / Gauge -->
-          <div class="metrics-row">
-            <div class="metric-card speed-metric">
-              <span class="metric-label">Transfer Speed</span>
-              <span class="metric-val" id="metricSpeed">0.0 MB/s</span>
-            </div>
-            <div class="metric-card eta-metric">
-              <span class="metric-label">Estimated Time</span>
-              <span class="metric-val" id="metricEta">Calculating...</span>
-            </div>
-            <div class="metric-card files-metric">
-              <span class="metric-label">Progress</span>
-              <span class="metric-val" id="metricFilesProgress">0 / 0 Files</span>
-            </div>
-          </div>
-
-          <!-- Big Progress Bar -->
-          <div class="progress-container">
-            <div class="progress-bar-track">
-              <div class="progress-bar-fill" id="progressBarFill" style="width: 0%;"></div>
-            </div>
-            <div class="progress-labels">
-              <span id="progressBytesText">0 MB / 0 MB</span>
-              <span id="progressPercentText" class="percent-highlight">0%</span>
-            </div>
-          </div>
-
-          <div class="current-file-badge">
-            <span class="spinner-small"></span>
-            <span id="currentFileNameText">Initializing transfer session...</span>
-          </div>
-
-          <div class="transfer-actions">
-            <button class="danger-btn" id="btnCancelTransfer">Cancel Transfer</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- VIEW 6: TRANSFER COMPLETE -->
-      <section id="viewTransferComplete" class="view">
-        <div class="success-card">
-          <div class="success-icon-wrap">
-            <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#10B981" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-              <polyline points="22 4 12 14.01 9 11.01"></polyline>
-            </svg>
-          </div>
-
-          <h2>Transfer Complete!</h2>
-          <p class="success-subtitle" id="completeSubtitle">All files were transferred successfully.</p>
-
-          <div class="summary-stats-box" id="completeStatsBox">
-            <!-- Dynamically populated metrics -->
-          </div>
-
-          <div class="complete-actions">
-            <button class="secondary-btn" id="btnOpenSaveDirectory">Open Destination Folder</button>
-            <button class="primary-btn" id="btnReturnHome">Return to Home</button>
-          </div>
-        </div>
-      </section>
-
-    </main>
   </div>
 
-  <!-- Pairing Code Modal for Sender -->
+  <!-- ======================================================================
+       PAIRING CODE MODAL (Centered Card on Desktop / Bottom Sheet on Mobile)
+       ====================================================================== -->
   <div id="pairCodeModal" class="modal-backdrop" style="display: none;">
-    <div class="modal-card">
-      <div class="modal-icon-badge">
-        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#6366F1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-        </svg>
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3>Enter Pairing Code</h3>
+        <button class="icon-close-btn" id="btnCancelPairModal" aria-label="Close">&times;</button>
       </div>
-      <h3>Enter Pairing Code</h3>
-      <p id="pairModalSubtitle">Enter the 4-digit code shown on the receiver's screen</p>
+      <p class="modal-sub" id="pairModalSubtitle">Enter the 4-digit code shown on the receiving device.</p>
 
-      <div class="pair-input-container">
-        <input type="text" id="pairCodeInput" class="pair-code-input" maxlength="4" placeholder="••••" autocomplete="off" inputmode="numeric" />
-      </div>
-      <label class="remember-device-row" id="rememberDeviceRow" style="display: none;">
+      <input type="text" id="pairCodeInput" class="pair-input mono" maxlength="4" placeholder="0000" autocomplete="off" inputmode="numeric" />
+
+      <label class="remember-row" id="rememberDeviceRow" style="display: none;">
         <input type="checkbox" id="chkRememberDevice" checked />
         <span>Remember this device (skip code next time)</span>
       </label>
-      <div id="pairCodeError" class="pair-code-error" style="display: none;">Incorrect 4-digit code. Please verify and try again.</div>
 
-      <div class="modal-button-row">
-        <button class="secondary-btn" id="btnCancelPairModal">Cancel</button>
-        <button class="primary-btn" id="btnConfirmPairCode">Connect &amp; Send &rarr;</button>
+      <div id="pairCodeError" class="form-error" style="display: none;">Please enter a valid 4-digit code.</div>
+
+      <div class="modal-actions">
+        <button class="btn btn-secondary" id="btnCancelPairModalFooter">Cancel</button>
+        <button class="btn btn-primary" id="btnConfirmPairCode">Connect &amp; Send</button>
       </div>
     </div>
   </div>
 
-  <!-- Network & Firewall Inspector Modal (Windows) -->
-  <div id="networkModal" class="modal-backdrop" style="display: none;">
-    <div class="modal-card network-modal-card">
-      <div class="network-modal-header">
-        <div class="network-modal-title-wrap">
-          <h3>Network &amp; Firewall</h3>
-          <p>Real LAN interface detection (VPNs &amp; virtual adapters excluded)</p>
-        </div>
-        <button class="modal-close-icon-btn" id="btnCloseNetworkModal" title="Close">&times;</button>
-      </div>
-
-      <div class="net-section">
-        <div class="net-section-head">
-          <span class="net-section-label">Active Local Network</span>
-          <button class="tiny-action-btn" id="btnRefreshNetworks">Refresh</button>
-        </div>
-        <div id="availableAdaptersList" class="adapter-list">
-          <!-- Populated dynamically -->
-        </div>
-      </div>
-
-      <div class="net-section">
-        <div class="net-section-head">
-          <span class="net-section-label">Ignored VPN &amp; Virtual Networks</span>
-        </div>
-        <div id="ignoredAdaptersList" class="ignored-adapter-list">
-          <!-- Populated dynamically -->
-        </div>
-      </div>
-
-      <div class="net-section firewall-section">
-        <div class="net-section-head">
-          <span class="net-section-label">Windows Firewall (Local Subnet Only)</span>
-          <span id="modalFirewallPill" class="fw-pill-inline">Checking...</span>
-        </div>
-        <p class="fw-desc-text" id="modalFirewallDesc">Allows UDP 53317 (Discovery) and TCP 53318-53327 (Transfer) on your local network subnet only.</p>
-        <button class="primary-btn fw-apply-btn" id="btnApplyFirewallModal">Add / Repair Local Firewall Exception</button>
-      </div>
-
-      <div class="net-section updates-section">
-        <div class="net-section-head">
-          <span class="net-section-label">GitHub Auto-Update (<span id="modalAppVersion">v2.1.0</span>)</span>
-          <label class="auto-update-toggle">
-            <input type="checkbox" id="chkAutoUpdate" checked />
-            <span>Auto-update</span>
-          </label>
-        </div>
-        <p class="fw-desc-text" id="modalUpdateStatusText">Automatically checks GitHub Releases for new Windows versions.</p>
-        <button class="secondary-btn fw-apply-btn" id="btnCheckUpdatesModal">Check for Updates</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Saved / Trusted Devices Modal (Windows) -->
-  <div id="trustedDevicesModal" class="modal-backdrop" style="display: none;">
-    <div class="modal-card network-modal-card">
-      <div class="network-modal-header">
-        <div class="network-modal-title-wrap">
-          <h3>Saved Devices</h3>
-          <p>Trusted devices can send and receive files without entering a 4-digit code</p>
-        </div>
-        <button class="modal-close-icon-btn" id="btnCloseTrustedModal" title="Close">&times;</button>
-      </div>
-
-      <div id="trustedDevicesList" class="trusted-devices-list">
-        <!-- Populated dynamically -->
-      </div>
-
-      <div class="trusted-modal-footer">
-        <button class="danger-btn" id="btnClearAllTrusted" style="display: none;">Remove All</button>
-        <button class="secondary-btn" id="btnDoneTrustedModal">Done</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Global Toast Notification -->
-  <div id="toastNotification" class="toast-popup" style="display: none;">
-    <span class="toast-icon" id="toastIcon">ℹ️</span>
-    <span class="toast-message" id="toastMessage">Notification</span>
+  <!-- Global Toast -->
+  <div id="toastNotification" class="toast" style="display: none;">
+    <span class="toast-dot" id="toastDot"></span>
+    <span id="toastMessage">Notification</span>
   </div>
 
   <script src="app.js"></script>

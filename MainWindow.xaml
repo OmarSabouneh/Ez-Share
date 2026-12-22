@@ -3,12 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="EzShare" 
-        Height="760" Width="1060"
-        MinHeight="650" MinWidth="900"
+        Height="760" Width="1080"
+        MinHeight="620" MinWidth="820"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="False"
-        Background="#090D16">
+        Background="{DynamicResource WindowBgBrush}">
 
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="36"
@@ -19,6 +19,17 @@
     </WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <SolidColorBrush x:Key="WindowBgBrush" Color="#141413" />
+        <SolidColorBrush x:Key="TitleBarBgBrush" Color="#1E1E1C" />
+        <SolidColorBrush x:Key="TitleBarBorderBrush" Color="#2E2E2B" />
+        <SolidColorBrush x:Key="TitleBarFgBrush" Color="#F4F3EE" />
+        <SolidColorBrush x:Key="TitleBarMutedBrush" Color="#9A9891" />
+        <SolidColorBrush x:Key="TitleBarHoverBrush" Color="#2C2C29" />
+        <SolidColorBrush x:Key="TitleBarPressBrush" Color="#383834" />
+        <SolidColorBrush x:Key="TitleBarBadgeBgBrush" Color="#141413" />
+        <SolidColorBrush x:Key="TitleBarAccentBrush" Color="#FF521B" />
+        <SolidColorBrush x:Key="TitleBarAccentFgBrush" Color="#FFFFFF" />
+
         <!-- Standard Window Control Button Style -->
         <Style x:Key="WindowControlBtn" TargetType="Button">
             <Setter Property="Width" Value="46" />
@@ -35,10 +46,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#1E293B" />
+                                <Setter TargetName="border" Property="Background" Value="{DynamicResource TitleBarHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#334155" />
+                                <Setter TargetName="border" Property="Background" Value="{DynamicResource TitleBarPressBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -62,10 +73,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#E11D48" />
+                                <Setter TargetName="border" Property="Background" Value="#D93829" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#BE123C" />
+                                <Setter TargetName="border" Property="Background" Value="#B91C1C" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -74,47 +85,51 @@
         </Style>
     </Window.Resources>
 
-    <Grid Background="#090D16">
+    <Grid Background="{DynamicResource WindowBgBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="36" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Custom Dark Sleek Title Bar -->
-        <Grid Grid.Row="0" Background="#090D16" x:Name="CustomTitleBar" MouseLeftButtonDown="CustomTitleBar_MouseLeftButtonDown">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
+        <!-- Dynamically Themed Custom Title Bar -->
+        <Border Grid.Row="0" Background="{DynamicResource TitleBarBgBrush}" BorderBrush="{DynamicResource TitleBarBorderBrush}" BorderThickness="0,0,0,1">
+            <Grid x:Name="CustomTitleBar" Background="Transparent" MouseLeftButtonDown="CustomTitleBar_MouseLeftButtonDown">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-            <!-- Brand Icon & Name -->
-            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
-                <Image x:Name="TitleBarIcon" Width="18" Height="18" Margin="0,0,9,0" RenderOptions.BitmapScalingMode="HighQuality" />
-                <TextBlock Text="EzShare" Foreground="#F1F5F9" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
-                <Border Background="#1E293B" CornerRadius="4" Padding="6,1" Margin="9,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="v2.1" Foreground="#94A3B8" FontSize="10" FontWeight="Bold" />
-                </Border>
-            </StackPanel>
+                <!-- Brand Mark & Version -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Border Background="{DynamicResource TitleBarAccentBrush}" CornerRadius="5" Width="20" Height="20" Margin="0,0,8,0">
+                        <TextBlock Text="eZ" Foreground="{DynamicResource TitleBarAccentFgBrush}" FontWeight="ExtraBold" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="EzShare" Foreground="{DynamicResource TitleBarFgBrush}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" />
+                    <Border Background="{DynamicResource TitleBarBadgeBgBrush}" BorderBrush="{DynamicResource TitleBarBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="v3.0" Foreground="{DynamicResource TitleBarMutedBrush}" FontSize="10" FontWeight="SemiBold" FontFamily="Consolas" />
+                    </Border>
+                </StackPanel>
 
-            <!-- Empty Draggable Center -->
-            <Grid Grid.Column="1" Background="Transparent" />
+                <!-- Draggable Center -->
+                <Grid Grid.Column="1" Background="Transparent" />
 
-            <!-- Title Bar Action Buttons -->
-            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" WindowChrome.IsHitTestVisibleInChrome="True">
-                <Button x:Name="BtnMinimize" Style="{StaticResource WindowControlBtn}" Click="BtnMinimize_Click" ToolTip="Minimize">
-                    <Path Data="M 0,0 L 10,0" Stroke="#94A3B8" StrokeThickness="1.2" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                </Button>
-                <Button x:Name="BtnMaximize" Style="{StaticResource WindowControlBtn}" Click="BtnMaximize_Click" ToolTip="Maximize">
-                    <Path x:Name="MaximizeIcon" Data="M 0,0 L 10,0 10,10 0,10 Z" Stroke="#94A3B8" StrokeThickness="1.2" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                </Button>
-                <Button x:Name="BtnClose" Style="{StaticResource WindowCloseBtn}" Click="BtnClose_Click" ToolTip="Close">
-                    <Path Data="M 0,0 L 10,10 M 10,0 L 0,10" Stroke="#94A3B8" StrokeThickness="1.2" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                </Button>
-            </StackPanel>
-        </Grid>
+                <!-- Title Bar Action Buttons -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button x:Name="BtnMinimize" Style="{StaticResource WindowControlBtn}" Click="BtnMinimize_Click" ToolTip="Minimize">
+                        <Path Data="M 0,0 L 10,0" Stroke="{DynamicResource TitleBarMutedBrush}" StrokeThickness="1.25" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Button>
+                    <Button x:Name="BtnMaximize" Style="{StaticResource WindowControlBtn}" Click="BtnMaximize_Click" ToolTip="Maximize">
+                        <Path x:Name="MaximizeIcon" Data="M 0,0 L 10,0 10,10 0,10 Z" Stroke="{DynamicResource TitleBarMutedBrush}" StrokeThickness="1.25" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Button>
+                    <Button x:Name="BtnClose" Style="{StaticResource WindowCloseBtn}" Click="BtnClose_Click" ToolTip="Close">
+                        <Path Data="M 0,0 L 10,10 M 10,0 L 0,10" Stroke="{DynamicResource TitleBarMutedBrush}" StrokeThickness="1.25" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
 
         <!-- WebView2 Host Area -->
-        <wv2:WebView2 Grid.Row="1" Name="WebView" />
+        <wv2:WebView2 Grid.Row="1" Name="WebView" DefaultBackgroundColor="Transparent" />
     </Grid>
 </Window>

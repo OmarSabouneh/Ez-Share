@@ -4,11 +4,13 @@ import android.annotation.SuppressLint;
 import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.OpenableColumns;
+import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -19,6 +21,8 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -285,6 +289,11 @@ public class MainActivity extends AppCompatActivity {
                             resolvePendingJs(id, "true");
                             break;
 
+                        case "setTheme":
+                            applySystemBarTheme(payload);
+                            resolvePendingJs(id, "true");
+                            break;
+
                         case "startDiscovery":
                             discoveryService.startSearching();
                             resolvePendingJs(id, "true");
@@ -378,6 +387,29 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         }
+    }
+
+    private void applySystemBarTheme(String payloadJson) {
+        try {
+            JSONObject obj = new JSONObject(payloadJson);
+            String surfaceHex = obj.optString("surface", "#1E1E1C");
+            String bgHex = obj.optString("bg", "#141413");
+            boolean isLight = obj.optBoolean("isLight", false);
+
+            Window window = getWindow();
+            if (window != null) {
+                window.setStatusBarColor(Color.parseColor(surfaceHex));
+                window.setNavigationBarColor(Color.parseColor(surfaceHex));
+                WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+                if (controller != null) {
+                    controller.setAppearanceLightStatusBars(isLight);
+                    controller.setAppearanceLightNavigationBars(isLight);
+                }
+            }
+            if (webView != null) {
+                webView.setBackgroundColor(Color.parseColor(bgHex));
+            }
+        } catch (Exception ignored) {}
     }
 
     private void saveDestinationFolder(String folder) {
