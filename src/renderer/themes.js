@@ -509,6 +509,7 @@
       try {
         window.ezshare.setTheme({
           id: theme.id,
+          name: theme.name,
           isLight: theme.isLight,
           bg: theme.bg,
           surface: theme.surface,

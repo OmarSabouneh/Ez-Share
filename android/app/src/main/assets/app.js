@@ -111,6 +111,7 @@ const State = {
   updateStatus: null,
   updateDismissed: false,
   autoRestartCountdownTimer: null,
+  iconThemeOverride: 'auto',
   lastTargetDevice: null,
   pendingPairDevice: null,
   speedHistory: [],
@@ -298,12 +299,81 @@ function renderThemeGallery() {
     card.addEventListener('click', () => {
       window.EzShareThemes.apply(t.id, true);
       renderThemeGallery();
+      updateWindowsIconPreview();
       drawSparkline();
     });
 
     if (t.mode === 'dark') darkGrid.appendChild(card);
     else lightGrid.appendChild(card);
   });
+
+  updateWindowsIconPreview();
+}
+
+function getEffectiveIconThemeSpec() {
+  if (!window.EzShareThemes) return null;
+  const targetId = (State.iconThemeOverride && State.iconThemeOverride !== 'auto')
+    ? State.iconThemeOverride
+    : window.EzShareThemes.getSavedId();
+  const t = window.EzShareThemes.getById(targetId);
+  return {
+    id: t.id,
+    name: t.name,
+    bg: t.bg,
+    surface: t.surface,
+    border: t.border,
+    primary: t.primary,
+    text: t.text
+  };
+}
+
+function populateIconPaletteDropdown() {
+  const sel = document.getElementById('selectIconPalette');
+  if (!sel || !window.EzShareThemes) return;
+  sel.innerHTML = '<option value="auto">Auto — Match Active Theme</option>';
+
+  const darkOptGroup = document.createElement('optgroup');
+  darkOptGroup.label = 'Dark Palettes';
+  const lightOptGroup = document.createElement('optgroup');
+  lightOptGroup.label = 'Light Palettes';
+
+  window.EzShareThemes.list.forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t.id;
+    opt.textContent = t.name;
+    if (t.mode === 'dark') darkOptGroup.appendChild(opt);
+    else lightOptGroup.appendChild(opt);
+  });
+
+  sel.appendChild(darkOptGroup);
+  sel.appendChild(lightOptGroup);
+  sel.value = State.iconThemeOverride || 'auto';
+}
+
+function updateWindowsIconPreview() {
+  const panel = document.getElementById('windowsIconPanel');
+  const tile = document.getElementById('iconPreviewTile');
+  const eEl = document.getElementById('iconPreviewE');
+  const zEl = document.getElementById('iconPreviewZ');
+  const sel = document.getElementById('selectIconPalette');
+
+  if (!panel) return;
+  if (!isWindowsPlatform() || !window.ezshare.setShortcutIconPreference) {
+    panel.style.display = 'none';
+    return;
+  }
+
+  panel.style.display = 'flex';
+  if (sel) sel.value = State.iconThemeOverride || 'auto';
+
+  const spec = getEffectiveIconThemeSpec();
+  if (spec && tile && eEl && zEl) {
+    tile.style.background = spec.surface;
+    tile.style.borderColor = spec.border;
+    tile.style.boxShadow = `inset 0 0 0 2px ${spec.bg}`;
+    eEl.style.color = spec.primary;
+    zEl.style.color = spec.text;
+  }
 }
 
 // ==========================================================================
@@ -1220,6 +1290,38 @@ function setupEventListeners() {
     showToast(enabled ? 'GitHub auto-update enabled.' : 'GitHub auto-update disabled.', 'info');
   });
 
+  // Windows Shortcut & Taskbar Icon Palette Controls
+  document.getElementById('selectIconPalette')?.addEventListener('change', async (e) => {
+    const mode = e.target.value || 'auto';
+    State.iconThemeOverride = mode;
+    updateWindowsIconPreview();
+    if (window.ezshare.setShortcutIconPreference) {
+      const spec = getEffectiveIconThemeSpec();
+      await window.ezshare.setShortcutIconPreference(mode, spec);
+      showToast(
+        mode === 'auto'
+          ? 'Windows icon now auto-matches your active app theme.'
+          : `Windows icon set to ${spec ? spec.name : mode}.`,
+        'success'
+      );
+    }
+  });
+
+  document.getElementById('btnCreateDesktopShortcut')?.addEventListener('click', async () => {
+    if (!window.ezshare.createDesktopShortcut) return;
+    const spec = getEffectiveIconThemeSpec();
+    try {
+      await window.ezshare.createDesktopShortcut(spec);
+      showToast(`Desktop shortcut updated with ${spec ? spec.name : 'theme'} icon!`, 'success');
+    } catch (err) {
+      showToast(`Could not create shortcut: ${err.message}`, 'error');
+    }
+  });
+
+  document.getElementById('btnOpenIconsFolder')?.addEventListener('click', () => {
+    if (window.ezshare.openIconsFolder) window.ezshare.openIconsFolder();
+  });
+
   // Active Transfer & Complete Actions
   document.getElementById('btnCancelTransfer')?.addEventListener('click', async () => {
     try {
@@ -1415,10 +1517,26 @@ async function initApp() {
     const navNet = document.getElementById('navNetworkDesktop');
     if (navNet && !isWindowsPlatform()) navNet.style.display = 'none';
 
-    // Update dropzone copy on mobile
+    // Update dropzone & themes copy on mobile
     if (!isWindowsPlatform()) {
       const dzTitle = document.getElementById('dropzoneTitle');
       if (dzTitle) dzTitle.textContent = 'Tap to choose files from your device';
+      const themesSub = document.getElementById('themesPageSub');
+      if (themesSub) themesSub.textContent = '16 handcrafted palettes. Your Android app icon also adapts automatically to your phone theme (Android 13+).';
+    } else {
+      State.iconThemeOverride = State.localInfo.iconThemeOverride || 'auto';
+      populateIconPaletteDropdown();
+      // Pre-generate all 16 palette .ico files into %LocalAppData%\EzShare\icons
+      if (window.ezshare.syncAllThemeIcons && window.EzShareThemes) {
+        const specs = window.EzShareThemes.list.map(t => ({
+          id: t.id, name: t.name, bg: t.bg, surface: t.surface, border: t.border, primary: t.primary, text: t.text
+        }));
+        window.ezshare.syncAllThemeIcons(specs);
+      }
+      // If user locked a specific icon palette, apply it on startup
+      if (State.iconThemeOverride !== 'auto' && window.ezshare.setShortcutIconPreference) {
+        window.ezshare.setShortcutIconPreference(State.iconThemeOverride, getEffectiveIconThemeSpec());
+      }
     }
 
     updateNetworkUI();

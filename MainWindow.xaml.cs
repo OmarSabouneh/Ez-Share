@@ -245,6 +245,10 @@ public partial class MainWindow : Window
                 installUpdate: () => callNative('installUpdate'),
                 setAutoUpdateEnabled: (enabled) => callNative('setAutoUpdateEnabled', !!enabled),
                 setTheme: (themeMeta) => callNative('setTheme', themeMeta),
+                syncAllThemeIcons: (palettes) => callNative('syncAllThemeIcons', palettes),
+                setShortcutIconPreference: (mode, spec) => callNative('setShortcutIconPreference', { mode, spec }),
+                createDesktopShortcut: (spec) => callNative('createDesktopShortcut', spec),
+                openIconsFolder: () => callNative('openIconsFolder'),
                 resolveDroppedFiles: (fileList) => new Promise((resolve, reject) => {
                     try {
                         const id = ++_reqId;
@@ -427,6 +431,8 @@ public partial class MainWindow : Window
                             trustedDevices = _trustedDevices.GetAllPublic(),
                             updateStatus = _updateService.GetStatus(),
                             autoUpdateEnabled = _updateService.AutoUpdateEnabled,
+                            iconThemeOverride = LoadConfigValue("IconThemeOverride") ?? "auto",
+                            iconsDirectory = ThemeIconService.GetIconsDirectory(),
                             os = "windows"
                         };
                         break;
@@ -475,6 +481,38 @@ public partial class MainWindow : Window
 
                     case "setTheme":
                         ApplyNativeThemeChrome(payload);
+                        result = true;
+                        break;
+
+                    case "syncAllThemeIcons":
+                        var palettes = JsonSerializer.Deserialize<List<ThemePaletteIconSpec>>(payload.GetRawText()) ?? new List<ThemePaletteIconSpec>();
+                        _ = Task.Run(() => ThemeIconService.EnsureAllThemeIcons(palettes));
+                        result = true;
+                        break;
+
+                    case "setShortcutIconPreference":
+                        string iconMode = payload.TryGetProperty("mode", out var modeEl) ? (modeEl.GetString() ?? "auto") : "auto";
+                        SaveConfigValue("IconThemeOverride", iconMode);
+                        if (payload.TryGetProperty("spec", out var specEl) && specEl.ValueKind == JsonValueKind.Object)
+                        {
+                            var iconSpec = JsonSerializer.Deserialize<ThemePaletteIconSpec>(specEl.GetRawText());
+                            if (iconSpec != null)
+                            {
+                                ApplyLiveWindowAndShortcutIcon(iconSpec);
+                            }
+                        }
+                        result = true;
+                        break;
+
+                    case "createDesktopShortcut":
+                        var scSpec = JsonSerializer.Deserialize<ThemePaletteIconSpec>(payload.GetRawText()) ?? new ThemePaletteIconSpec();
+                        ApplyLiveWindowAndShortcutIcon(scSpec, syncShortcuts: false);
+                        result = await Task.Run(() => ThemeIconService.CreateOrUpdateDesktopShortcut(scSpec));
+                        break;
+
+                    case "openIconsFolder":
+                        var iconsDir = ThemeIconService.GetIconsDirectory();
+                        Process.Start(new ProcessStartInfo { FileName = iconsDir, UseShellExecute = true });
                         result = true;
                         break;
 
@@ -676,6 +714,34 @@ public partial class MainWindow : Window
                 {
                     SaveConfigValue("ThemeId", themeId!);
                 }
+            }
+
+            // Automatically sync taskbar & Windows shortcut icons when set to follow app theme
+            var iconOverride = LoadConfigValue("IconThemeOverride") ?? "auto";
+            if (string.Equals(iconOverride, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                var spec = JsonSerializer.Deserialize<ThemePaletteIconSpec>(payload.GetRawText());
+                if (spec != null)
+                {
+                    ApplyLiveWindowAndShortcutIcon(spec, syncShortcuts: true);
+                }
+            }
+        }
+        catch { }
+    }
+
+    private void ApplyLiveWindowAndShortcutIcon(ThemePaletteIconSpec spec, bool syncShortcuts = true)
+    {
+        try
+        {
+            var img = ThemeIconService.RenderWindowImageSource(spec);
+            if (img != null)
+            {
+                Icon = img;
+            }
+            if (syncShortcuts)
+            {
+                _ = Task.Run(() => ThemeIconService.ApplyThemeIconToShortcuts(spec));
             }
         }
         catch { }
