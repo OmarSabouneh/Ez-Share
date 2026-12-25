@@ -220,9 +220,17 @@ public class TransferServer : IDisposable
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken token)
     {
+        try
+        {
+            client.NoDelay = true;
+            client.ReceiveBufferSize = 4 * 1024 * 1024;
+            client.SendBufferSize = 4 * 1024 * 1024;
+        }
+        catch { }
+
         using (client)
         using (var stream = client.GetStream())
-        using (var reader = new BufferedStream(stream))
+        using (var reader = new BufferedStream(stream, 256 * 1024))
         {
             try
             {
@@ -399,12 +407,16 @@ public class TransferServer : IDisposable
                     using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token, _activeTransferCts.Token);
                     var streamToken = linkedCts.Token;
 
-                    // Stream directly to disk with 1MB buffer
+                    // Stream directly to disk with 2MB buffer + NTFS pre-allocation for peak LAN throughput
                     try
                     {
-                        using (var fs = new FileStream(safePath, FileMode.Create, FileAccess.Write, FileShare.None, 1024 * 1024, true))
+                        using (var fs = new FileStream(safePath, FileMode.Create, FileAccess.Write, FileShare.None, 2 * 1024 * 1024, FileOptions.SequentialScan | FileOptions.Asynchronous))
                         {
-                            var buffer = new byte[1024 * 1024];
+                            if (contentLength > 0)
+                            {
+                                try { fs.SetLength(contentLength); } catch { }
+                            }
+                            var buffer = new byte[2 * 1024 * 1024];
                             long remaining = contentLength;
                             var lastTelemetry = DateTime.UtcNow;
                             long bytesSinceTelemetry = 0;

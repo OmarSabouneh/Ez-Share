@@ -129,10 +129,14 @@ public class DiscoveryService {
         if (probeThread != null && probeThread.isAlive()) return;
 
         probeThread = new Thread(() -> {
+            int[] burstDelaysMs = {200, 350, 700};
+            int attempt = 0;
             while (isRunning && isSearching) {
                 sendProbe();
+                int delay = attempt < burstDelaysMs.length ? burstDelaysMs[attempt] : 1500;
+                attempt++;
                 try {
-                    Thread.sleep(1500);
+                    Thread.sleep(delay);
                 } catch (InterruptedException e) {
                     break;
                 }

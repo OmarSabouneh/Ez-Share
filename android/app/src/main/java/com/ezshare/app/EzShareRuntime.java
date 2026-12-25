@@ -2,7 +2,10 @@ package com.ezshare.app;
 
 import android.content.Context;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.Environment;
+import android.os.PowerManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -180,15 +183,38 @@ public final class EzShareRuntime {
     }
 
     /**
-     * Completely headless background send from Android Share Sheet / Direct Share to a Saved Device.
+     * Completely headless high-speed background send from Android Share Sheet / Direct Share to a Saved Device.
+     * Acquires Wi-Fi High-Perf/Low-Latency lock & CPU wake lock during active transfer so background Wi-Fi is never throttled!
      */
     public void executeSilentQuickSend(String targetDeviceId, List<Uri> uris, Runnable onFinished) {
         new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
             TrustedDeviceStore.TrustedDevice peer = trustedDeviceStore.getById(targetDeviceId);
             String peerName = (peer != null && peer.deviceName != null && !peer.deviceName.isEmpty())
                     ? peer.deviceName : "Saved Device";
 
+            WifiManager.WifiLock wifiLock = null;
+            PowerManager.WakeLock wakeLock = null;
+
             try {
+                try {
+                    WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
+                    if (wm != null) {
+                        int lockMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                                ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                                : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                        wifiLock = wm.createWifiLock(lockMode, "EzShare:HighSpeedTransfer");
+                        wifiLock.setReferenceCounted(false);
+                        wifiLock.acquire();
+                    }
+                    PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
+                    if (pm != null) {
+                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "EzShare:TransferCpuLock");
+                        wakeLock.setReferenceCounted(false);
+                        wakeLock.acquire(30 * 60 * 1000L);
+                    }
+                } catch (Exception ignored) {}
+
                 ensureStandbyStarted();
                 EzShareNotifications.showSendProgress(appContext, peerName, 0, "Connecting on local Wi-Fi...");
 
@@ -228,15 +254,25 @@ public final class EzShareRuntime {
                 String os = live.optString("os", "windows");
                 String liveName = live.optString("name", peerName);
 
+                final long[] lastNotifTime = {0L};
+                final int[] lastNotifPct = {-1};
                 CountDownLatch sendLatch = new CountDownLatch(1);
                 TransferClient bgClient = new TransferClient(appContext, new TransferClient.ClientCallback() {
                     @Override
                     public void onTransferProgress(String json) {
                         try {
+                            long now = System.currentTimeMillis();
                             JSONObject p = new JSONObject(json);
                             int pct = (int) Math.round(p.optDouble("progressPercent", 0));
-                            String fn = p.optString("filename", "Streaming files...");
-                            EzShareNotifications.showSendProgress(appContext, liveName, pct, fn + " (" + pct + "%)");
+                            // Throttle NotificationManager Binder IPC to max 1/sec so SystemUI never stalls streaming
+                            if (now - lastNotifTime[0] >= 1000 && Math.abs(pct - lastNotifPct[0]) >= 4) {
+                                lastNotifTime[0] = now;
+                                lastNotifPct[0] = pct;
+                                double speedMb = p.optDouble("speedBytesPerSec", 0) / (1024.0 * 1024.0);
+                                String fn = p.optString("filename", "Streaming files...");
+                                String sub = String.format(java.util.Locale.US, "%s • %d%% (%.1f MB/s)", fn, pct, speedMb);
+                                EzShareNotifications.showSendProgress(appContext, liveName, pct, sub);
+                            }
                         } catch (Exception ignored) {}
                     }
 
@@ -271,6 +307,8 @@ public final class EzShareRuntime {
                 EzShareNotifications.showSendError(appContext, "Failed sending to " + peerName, ex.getMessage());
             } finally {
                 silentDiscoveryListener = null;
+                try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) {}
+                try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
                 if (onFinished != null) onFinished.run();
             }
         }).start();

@@ -234,12 +234,16 @@ public class DiscoveryService : IDisposable
 
         Task.Run(async () =>
         {
+            int[] burstDelaysMs = { 200, 350, 700 };
+            int attempt = 0;
             while (IsSearching && _cts != null && !_cts.Token.IsCancellationRequested)
             {
                 SendProbe();
+                int delay = attempt < burstDelaysMs.Length ? burstDelaysMs[attempt] : 1500;
+                attempt++;
                 try
                 {
-                    await Task.Delay(1500, _cts.Token);
+                    await Task.Delay(delay, _cts.Token);
                 }
                 catch (OperationCanceledException)
                 {

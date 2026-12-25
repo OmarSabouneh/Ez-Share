@@ -10,9 +10,13 @@ import android.provider.OpenableColumns;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -162,7 +166,7 @@ public class TransferClient {
                     }
                 } catch (Exception ignored) {}
 
-                // 2. Stream Files
+                // 2. Stream Files over raw tuned TCP Socket (bypasses HttpURLConnection 8KB Okio overhead!)
                 long totalSentSoFar = 0;
                 long startTime = System.currentTimeMillis();
                 long lastTelemetry = System.currentTimeMillis();
@@ -173,66 +177,78 @@ public class TransferClient {
 
                     FileItem file = files.get(i);
                     String encName = URLEncoder.encode(file.name, "UTF-8");
-                    String fileUrl = "http://" + targetIp + ":" + targetPort + "/api/transfer/file?id=" + i + "&name=" + encName;
+                    String pathAndQuery = "/api/transfer/file?id=" + i + "&name=" + encName;
 
-                    HttpURLConnection conn = (HttpURLConnection) new URL(fileUrl).openConnection();
-                    conn.setRequestMethod("POST");
-                    conn.setDoOutput(true);
-                    conn.setFixedLengthStreamingMode(file.size);
-                    conn.setRequestProperty("Content-Type", "application/octet-stream");
-                    conn.setRequestProperty("Expect", "");
-                    conn.setConnectTimeout(10000);
-                    conn.setReadTimeout(60000);
+                    Socket socket = new Socket();
+                    try {
+                        socket.setPerformancePreferences(0, 1, 2);
+                        socket.setTcpNoDelay(true);
+                        socket.setSendBufferSize(2 * 1024 * 1024);
+                        socket.setReceiveBufferSize(256 * 1024);
+                        socket.setSoTimeout(60000);
+                        socket.connect(new InetSocketAddress(targetIp, targetPort), 10000);
 
-                    try (InputStream in = context.getContentResolver().openInputStream(file.uri);
-                         OutputStream out = conn.getOutputStream()) {
+                        OutputStream rawOut = socket.getOutputStream();
+                        String httpHeader = "POST " + pathAndQuery + " HTTP/1.1\r\n" +
+                                "Host: " + targetIp + ":" + targetPort + "\r\n" +
+                                "Content-Type: application/octet-stream\r\n" +
+                                "Content-Length: " + file.size + "\r\n" +
+                                "Connection: close\r\n\r\n";
+                        rawOut.write(httpHeader.getBytes(StandardCharsets.UTF_8));
 
-                        if (in == null) throw new Exception("Cannot read file: " + file.name);
+                        try (InputStream rawIn = context.getContentResolver().openInputStream(file.uri);
+                             BufferedInputStream in = rawIn != null ? new BufferedInputStream(rawIn, 512 * 1024) : null) {
 
-                        byte[] buffer = new byte[1024 * 1024];
-                        int bytesRead;
+                            if (in == null) throw new Exception("Cannot read file: " + file.name);
 
-                        while ((bytesRead = in.read(buffer)) != -1) {
-                            if (isCancelled) {
-                                conn.disconnect();
-                                throw new Exception("Transfer cancelled");
+                            byte[] buffer = new byte[512 * 1024];
+                            int bytesRead;
+
+                            while ((bytesRead = in.read(buffer)) != -1) {
+                                if (isCancelled) {
+                                    throw new Exception("Transfer cancelled");
+                                }
+
+                                rawOut.write(buffer, 0, bytesRead);
+                                totalSentSoFar += bytesRead;
+                                bytesSinceTelemetry += bytesRead;
+
+                                long now = System.currentTimeMillis();
+                                double elapsed = (now - lastTelemetry) / 1000.0;
+                                if (elapsed >= 0.35) {
+                                    double speed = bytesSinceTelemetry / elapsed;
+                                    long remaining = Math.max(0, totalSizeBytes - totalSentSoFar);
+                                    int eta = speed > 0 ? (int) Math.round(remaining / speed) : 0;
+                                    double pct = totalSizeBytes > 0 ? Math.min(100.0, ((double) totalSentSoFar / totalSizeBytes) * 100.0) : 100;
+
+                                    JSONObject prog = new JSONObject();
+                                    prog.put("filename", file.name);
+                                    prog.put("totalBytesSentSoFar", totalSentSoFar);
+                                    prog.put("totalSizeBytes", totalSizeBytes);
+                                    prog.put("speedBytesPerSec", speed);
+                                    prog.put("progressPercent", pct);
+                                    prog.put("etaSeconds", eta);
+                                    prog.put("currentFileIndex", i + 1);
+                                    prog.put("totalFiles", files.size());
+
+                                    final String progStr = prog.toString();
+                                    mainHandler.post(() -> callback.onTransferProgress(progStr));
+
+                                    lastTelemetry = now;
+                                    bytesSinceTelemetry = 0;
+                                }
                             }
-
-                            out.write(buffer, 0, bytesRead);
-                            totalSentSoFar += bytesRead;
-                            bytesSinceTelemetry += bytesRead;
-
-                            long now = System.currentTimeMillis();
-                            double elapsed = (now - lastTelemetry) / 1000.0;
-                            if (elapsed >= 0.3) {
-                                double speed = bytesSinceTelemetry / elapsed;
-                                long remaining = Math.max(0, totalSizeBytes - totalSentSoFar);
-                                int eta = speed > 0 ? (int) Math.round(remaining / speed) : 0;
-                                double pct = totalSizeBytes > 0 ? Math.min(100.0, ((double) totalSentSoFar / totalSizeBytes) * 100.0) : 100;
-
-                                JSONObject prog = new JSONObject();
-                                prog.put("filename", file.name);
-                                prog.put("totalBytesSentSoFar", totalSentSoFar);
-                                prog.put("totalSizeBytes", totalSizeBytes);
-                                prog.put("speedBytesPerSec", speed);
-                                prog.put("progressPercent", pct);
-                                prog.put("etaSeconds", eta);
-                                prog.put("currentFileIndex", i + 1);
-                                prog.put("totalFiles", files.size());
-
-                                final String progStr = prog.toString();
-                                mainHandler.post(() -> callback.onTransferProgress(progStr));
-
-                                lastTelemetry = now;
-                                bytesSinceTelemetry = 0;
-                            }
+                            rawOut.flush();
                         }
-                        out.flush();
-                    }
 
-                    int code = conn.getResponseCode();
-                    if (code < 200 || code >= 300) {
-                        throw new Exception("Receiver error: " + code);
+                        // Read HTTP status line from receiver
+                        InputStream respIn = socket.getInputStream();
+                        String statusLine = readLine(respIn);
+                        if (statusLine == null || !statusLine.contains(" 200")) {
+                            throw new Exception("Receiver error: " + (statusLine != null ? statusLine : "connection closed"));
+                        }
+                    } finally {
+                        try { socket.close(); } catch (Exception ignored) {}
                     }
                 }
 
@@ -276,10 +292,31 @@ public class TransferClient {
                 int sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE);
 
                 if (nameIndex != -1) item.name = cursor.getString(nameIndex);
-                if (sizeIndex != -1) item.size = cursor.getLong(sizeIndex);
+                if (sizeIndex != -1 && !cursor.isNull(sizeIndex)) item.size = cursor.getLong(sizeIndex);
             }
         } catch (Exception ignored) {}
+
+        // Fallback to AssetFileDescriptor / ParcelFileDescriptor stat size if cursor omitted size
+        if (item.size <= 0) {
+            try (android.content.res.AssetFileDescriptor afd = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                if (afd != null && afd.getLength() > 0) {
+                    item.size = afd.getLength();
+                } else if (afd != null && afd.getParcelFileDescriptor() != null && afd.getParcelFileDescriptor().getStatSize() > 0) {
+                    item.size = afd.getParcelFileDescriptor().getStatSize();
+                }
+            } catch (Exception ignored) {}
+        }
         return item;
+    }
+
+    private static String readLine(InputStream in) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        int c;
+        while ((c = in.read()) != -1) {
+            if (c == '\n') break;
+            if (c != '\r') sb.append((char) c);
+        }
+        return sb.length() == 0 && c == -1 ? null : sb.toString();
     }
 
     private static class HttpResult {

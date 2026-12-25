@@ -135,9 +135,15 @@ public class TransferServer {
     }
 
     private void handleClient(Socket client) {
+        try {
+            client.setTcpNoDelay(true);
+            client.setReceiveBufferSize(2 * 1024 * 1024);
+            client.setSendBufferSize(2 * 1024 * 1024);
+        } catch (Exception ignored) {}
+
         try (client;
              InputStream rawIn = client.getInputStream();
-             BufferedInputStream in = new BufferedInputStream(rawIn);
+             BufferedInputStream in = new BufferedInputStream(rawIn, 256 * 1024);
              OutputStream out = client.getOutputStream()) {
 
             // Read HTTP request line

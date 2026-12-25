@@ -103,7 +103,7 @@ const State = {
   receiverPairCode: '',
   localInfo: {
     deviceName: 'This Device',
-    version: '4.1.0',
+    version: '4.2.0',
     ip: '127.0.0.1',
     os: 'windows',
     networkName: '',

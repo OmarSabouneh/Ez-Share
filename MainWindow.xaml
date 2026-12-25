@@ -123,7 +123,7 @@
                     </Border>
                     <TextBlock Text="EzShare" Foreground="{DynamicResource TitleBarFgBrush}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" />
                     <Border Background="{DynamicResource TitleBarBadgeBgBrush}" BorderBrush="{DynamicResource TitleBarBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="v4.1" Foreground="{DynamicResource TitleBarMutedBrush}" FontSize="10" FontWeight="SemiBold" FontFamily="Consolas" />
+                        <TextBlock Text="v4.2" Foreground="{DynamicResource TitleBarMutedBrush}" FontSize="10" FontWeight="SemiBold" FontFamily="Consolas" />
                     </Border>
                 </StackPanel>
 
