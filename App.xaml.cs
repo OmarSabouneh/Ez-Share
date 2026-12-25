@@ -77,7 +77,9 @@ public partial class App : Application
         InitialQuickSend = launchCommand;
         if (launchCommand != null)
         {
-            StartMinimizedToTray = false;
+            // Keep completely headless in system tray when targeting a saved device!
+            // Only open the full window when user clicked "Choose Another Device..." (empty TargetDeviceId).
+            StartMinimizedToTray = !string.IsNullOrWhiteSpace(launchCommand.TargetDeviceId);
         }
         SingleInstance.StartListening();
 

@@ -106,6 +106,26 @@ public class TrustedDeviceStore {
         return getTokenFor(deviceId) != null;
     }
 
+    public synchronized TrustedDevice getById(String deviceId) {
+        if (deviceId == null || deviceId.trim().isEmpty()) return null;
+        for (TrustedDevice d : devices) {
+            if (d.deviceId.equalsIgnoreCase(deviceId.trim())) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    public synchronized List<TrustedDevice> getAllSnapshot() {
+        List<TrustedDevice> sorted = new ArrayList<>(devices);
+        Collections.sort(sorted, (a, b) -> {
+            String la = a.lastUsedUtc != null ? a.lastUsedUtc : "";
+            String lb = b.lastUsedUtc != null ? b.lastUsedUtc : "";
+            return lb.compareTo(la);
+        });
+        return sorted;
+    }
+
     public synchronized boolean validateToken(String deviceId, String token, String updatedName, String updatedOs) {
         if (deviceId == null || token == null || deviceId.trim().isEmpty() || token.trim().isEmpty()) {
             return false;

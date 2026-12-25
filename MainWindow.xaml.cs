@@ -38,6 +38,8 @@ public partial class MainWindow : Window
     private Timer? _quickSendDebounceTimer;
     private object? _pendingQuickSendPayload;
     private readonly List<string> _tempZipCleanupPaths = new();
+    private string _lastReceivedSenderName = "Peer Device";
+    private bool _backgroundServicesStarted;
 
     public MainWindow()
     {
@@ -88,15 +90,24 @@ public partial class MainWindow : Window
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
 
-        // If started in background with Windows, immediately boot background services (Loaded won't fire while hidden!)
+        // If started in background (login or headless right-click share), boot services immediately
         if (App.StartMinimizedToTray)
         {
             StartBackgroundServices();
+            if (App.InitialQuickSend != null)
+            {
+                var init = App.InitialQuickSend;
+                App.InitialQuickSend = null;
+                EnqueueQuickSendItem(init.TargetDeviceId, init.Path);
+            }
         }
     }
 
     private void StartBackgroundServices()
     {
+        if (_backgroundServicesStarted) return;
+        _backgroundServicesStarted = true;
+
         _ = Task.Run(() =>
         {
             _discoveryService.Start();
@@ -256,9 +267,11 @@ public partial class MainWindow : Window
 
         if (rawPaths.Count == 0) return;
 
-        Task.Run(() =>
+        Task.Run(async () =>
         {
-            var stagedFiles = new List<object>();
+            var stagedList = new List<StagedFile>();
+            var uiFiles = new List<object>();
+
             foreach (var rawPath in rawPaths)
             {
                 try
@@ -266,7 +279,8 @@ public partial class MainWindow : Window
                     if (File.Exists(rawPath))
                     {
                         var fi = new FileInfo(rawPath);
-                        stagedFiles.Add(new { path = fi.FullName, name = fi.Name, size = fi.Length });
+                        stagedList.Add(new StagedFile { Path = fi.FullName, Name = fi.Name, Size = fi.Length });
+                        uiFiles.Add(new { path = fi.FullName, name = fi.Name, size = fi.Length });
                     }
                     else if (Directory.Exists(rawPath))
                     {
@@ -279,20 +293,30 @@ public partial class MainWindow : Window
                         ZipFile.CreateFromDirectory(dirInfo.FullName, zipPath, CompressionLevel.Fastest, true);
                         lock (_tempZipCleanupPaths) { _tempZipCleanupPaths.Add(zipPath); }
                         var zfi = new FileInfo(zipPath);
-                        stagedFiles.Add(new { path = zipPath, name = zipName, size = zfi.Length });
+                        stagedList.Add(new StagedFile { Path = zipPath, Name = zipName, Size = zfi.Length });
+                        uiFiles.Add(new { path = zipPath, name = zipName, size = zfi.Length });
                     }
                 }
                 catch { }
             }
 
-            if (stagedFiles.Count == 0) return;
+            if (stagedList.Count == 0) return;
 
             var targetPeer = _trustedDevices.GetById(targetId);
+
+            // HEADLESS SEAMLESS TRANSFER: if a saved device was selected, send completely in background without opening any window!
+            if (!string.IsNullOrWhiteSpace(targetId) && targetPeer != null)
+            {
+                await ExecuteSilentQuickSendAsync(targetPeer, stagedList);
+                return;
+            }
+
+            // Otherwise ("Choose Another Device..."), open window so user can pick a nearby receiver
             var payload = new
             {
                 targetDeviceId = targetId,
                 targetDeviceName = targetPeer?.DeviceName ?? "",
-                files = stagedFiles
+                files = uiFiles
             };
 
             Dispatcher.Invoke(() =>
@@ -308,6 +332,118 @@ public partial class MainWindow : Window
                 }
             });
         });
+    }
+
+    private async Task ExecuteSilentQuickSendAsync(TrustedDevice targetPeer, List<StagedFile> files)
+    {
+        StartBackgroundServices();
+        var peerLabel = string.IsNullOrWhiteSpace(targetPeer.DeviceName) ? "Saved Device" : targetPeer.DeviceName;
+        UpdateTrayTooltip($"EzShare — Connecting to {peerLabel}...");
+
+        var tcs = new TaskCompletionSource<DeviceInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action<List<DeviceInfo>> handler = (devices) =>
+        {
+            var match = devices.FirstOrDefault(d =>
+                string.Equals(d.Id, targetPeer.DeviceId, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                tcs.TrySetResult(match);
+            }
+        };
+
+        _discoveryService.DevicesUpdated += handler;
+        try
+        {
+            _discoveryService.StartSearching();
+            var completed = await Task.WhenAny(tcs.Task, Task.Delay(8500));
+            _discoveryService.StopSearching();
+
+            if (completed != tcs.Task || tcs.Task.Result == null)
+            {
+                CleanupTempZips();
+                ShowTrayNotification(
+                    "EzShare — Device Not Found",
+                    $"Could not reach {peerLabel} on your local network. Make sure EzShare is running on it.",
+                    System.Windows.Forms.ToolTipIcon.Warning);
+                return;
+            }
+
+            var livePeer = tcs.Task.Result;
+            UpdateTrayTooltip($"EzShare — Sending {files.Count} file{(files.Count == 1 ? "" : "s")} to {peerLabel}...");
+
+            var summary = await _transferClient.SendFilesAsync(
+                livePeer.Ip,
+                livePeer.Port,
+                files,
+                _deviceName,
+                pairCode: "",
+                targetDeviceId: livePeer.Id,
+                targetDeviceName: livePeer.Name,
+                targetDeviceOs: livePeer.Os,
+                rememberDevice: false);
+
+            var mb = FormatSizeShort(summary.TotalSizeBytes);
+            ShowTrayNotification(
+                $"Sent to {peerLabel}",
+                $"Transferred {summary.TotalFiles} file{(summary.TotalFiles == 1 ? "" : "s")} ({mb}).",
+                System.Windows.Forms.ToolTipIcon.Info);
+        }
+        catch (Exception ex)
+        {
+            CleanupTempZips();
+            var msg = ex.Message ?? "Transfer failed.";
+            if (msg.StartsWith("TRUST_REVOKED:", StringComparison.Ordinal))
+            {
+                ShowTrayNotification(
+                    $"Pairing Required for {peerLabel}",
+                    "Saved trust was removed on the receiver. Open EzShare to re-pair.",
+                    System.Windows.Forms.ToolTipIcon.Warning);
+            }
+            else
+            {
+                ShowTrayNotification(
+                    $"Failed Sending to {peerLabel}",
+                    msg,
+                    System.Windows.Forms.ToolTipIcon.Error);
+            }
+        }
+        finally
+        {
+            _discoveryService.DevicesUpdated -= handler;
+            UpdateTrayTooltip("EzShare — Local LAN File Transfer");
+        }
+    }
+
+    private void UpdateTrayTooltip(string text)
+    {
+        try
+        {
+            if (_trayIcon != null)
+            {
+                _trayIcon.Text = text.Length > 63 ? text.Substring(0, 63) : text;
+            }
+        }
+        catch { }
+    }
+
+    private void ShowTrayNotification(string title, string message, System.Windows.Forms.ToolTipIcon icon)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            try
+            {
+                _trayIcon?.ShowBalloonTip(5000, title, message, icon);
+            }
+            catch { }
+        });
+    }
+
+    private static string FormatSizeShort(long bytes)
+    {
+        if (bytes >= 1024L * 1024L * 1024L) return $"{bytes / (1024.0 * 1024.0 * 1024.0):0.00} GB";
+        if (bytes >= 1024L * 1024L) return $"{bytes / (1024.0 * 1024.0):0.0} MB";
+        if (bytes >= 1024L) return $"{bytes / 1024.0:0.0} KB";
+        return $"{bytes} B";
     }
 
     private void CleanupTempZips()
@@ -385,6 +521,7 @@ public partial class MainWindow : Window
 
         _transferServer.TransferRequested += (req) =>
         {
+            _lastReceivedSenderName = string.IsNullOrWhiteSpace(req.SenderName) ? "Peer Device" : req.SenderName;
             Dispatcher.Invoke(() =>
             {
                 var json = JsonSerializer.Serialize(req);
@@ -408,19 +545,14 @@ public partial class MainWindow : Window
                 var json = JsonSerializer.Serialize(summary);
                 DispatchJsEvent("transfer-complete", json);
 
-                // Show native Windows tray notification if files arrived silently in background
-                if (!IsVisible || WindowState == WindowState.Minimized)
+                // Always send a clean Windows completion notification when receiving in background/unfocused
+                if (!IsVisible || WindowState == WindowState.Minimized || !IsActive)
                 {
-                    try
-                    {
-                        var mb = (summary.TotalSizeBytes / (1024.0 * 1024.0)).ToString("0.0");
-                        _trayIcon?.ShowBalloonTip(
-                            5000,
-                            "EzShare — Files Received",
-                            $"Saved {summary.TotalFiles} file{(summary.TotalFiles == 1 ? "" : "s")} ({mb} MB). Click to open folder.",
-                            System.Windows.Forms.ToolTipIcon.Info);
-                    }
-                    catch { }
+                    var sizeText = FormatSizeShort(summary.TotalSizeBytes);
+                    ShowTrayNotification(
+                        $"Received from {_lastReceivedSenderName}",
+                        $"Saved {summary.TotalFiles} file{(summary.TotalFiles == 1 ? "" : "s")} ({sizeText}). Click to open folder.",
+                        System.Windows.Forms.ToolTipIcon.Info);
                 }
             });
         };

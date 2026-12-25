@@ -1,8 +1,10 @@
 package com.ezshare.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
@@ -21,6 +23,7 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
@@ -34,10 +37,7 @@ import java.util.List;
 public class MainActivity extends AppCompatActivity {
 
     private WebView webView;
-    private DiscoveryService discoveryService;
-    private TransferServer transferServer;
-    private TransferClient transferClient;
-    private TrustedDeviceStore trustedDeviceStore;
+    private EzShareRuntime runtime;
 
     private final List<Uri> selectedFileUris = new ArrayList<>();
     private Uri selectedFolderUri;
@@ -47,6 +47,7 @@ public class MainActivity extends AppCompatActivity {
 
     private ActivityResultLauncher<String[]> filePickerLauncher;
     private ActivityResultLauncher<Uri> folderPickerLauncher;
+    private ActivityResultLauncher<String> notificationPermissionLauncher;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -75,6 +76,11 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+
+        notificationPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(),
+                granted -> {}
+        );
 
         // Setup Pickers
         filePickerLauncher = registerForActivityResult(
@@ -114,10 +120,8 @@ public class MainActivity extends AppCompatActivity {
                             );
                         } catch (Exception ignored) {}
                         selectedFolderUri = uri;
-                        saveDestinationFolder(uri.toString());
-                        if (transferServer != null) {
-                            transferServer.setDestinationFolder(uri.toString());
-                        }
+                        runtime.saveDestinationFolder(uri.toString());
+                        runtime.getTransferServer().setDestinationFolder(uri.toString());
                         resolvePendingJs(currentReqId, "\"" + uri.toString() + "\"");
                     } else {
                         resolvePendingJs(currentReqId, "null");
@@ -125,18 +129,19 @@ public class MainActivity extends AppCompatActivity {
                 }
         );
 
-        // Services
-        trustedDeviceStore = new TrustedDeviceStore(this);
-        trustedDeviceStore.setCallback(publicJson ->
-                dispatchJsEvent("trusted-devices-updated", publicJson)
-        );
+        // Shared process-wide runtime (zero duplicate port binds between Activity and Background Service!)
+        runtime = EzShareRuntime.getInstance(this);
+        runtime.setUiBridge(new EzShareRuntime.UiBridge() {
+            @Override
+            public void onDevicesUpdated(String devicesJson) {
+                dispatchJsEvent("devices-updated", devicesJson);
+            }
 
-        discoveryService = new DiscoveryService(this, devicesJson ->
-                dispatchJsEvent("devices-updated", devicesJson)
-        );
-        discoveryService.setTrustedDeviceStore(trustedDeviceStore);
+            @Override
+            public void onTrustedDevicesUpdated(String trustedJson) {
+                dispatchJsEvent("trusted-devices-updated", trustedJson);
+            }
 
-        transferServer = new TransferServer(this, new TransferServer.ServerCallback() {
             @Override
             public void onTransferRequested(String json) {
                 dispatchJsEvent("transfer-requested", json);
@@ -160,56 +165,42 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onTransferFailed(String reason) {
+                JSONObject obj = new JSONObject();
+                try { obj.put("reason", reason); } catch (Exception ignored) {}
+                dispatchJsEvent("transfer-failed", obj.toString());
+            }
+
+            @Override
             public void onError(String message) {
                 dispatchJsEvent("error", JSONObject.quote(message));
             }
-        }, trustedDeviceStore, discoveryService.getDeviceId(), discoveryService.getDeviceName());
+        });
 
-        transferClient = new TransferClient(this, new TransferClient.ClientCallback() {
-            @Override
-            public void onTransferProgress(String json) {
-                dispatchJsEvent("transfer-progress", json);
-            }
+        // Request Android 13+ notification permission so receive/send completion alerts appear
+        requestNotificationPermissionIfNeeded();
 
-            @Override
-            public void onTransferComplete(String json) {
-                dispatchJsEvent("transfer-complete", json);
-            }
-
-            @Override
-            public void onTransferCancelled(String reason) {
-                JSONObject obj = new JSONObject();
-                try { obj.put("reason", reason); } catch (Exception ignored) {}
-                dispatchJsEvent("transfer-cancelled", obj.toString());
-            }
-
-            @Override
-            public void onError(String message) {
-                JSONObject obj = new JSONObject();
-                try { obj.put("reason", message); } catch (Exception ignored) {}
-                dispatchJsEvent("transfer-failed", obj.toString());
-            }
-        }, trustedDeviceStore, discoveryService.getDeviceId());
-
-        discoveryService.start();
-
-        // Enable Trusted-Only Standby while app is open so saved devices can send seamlessly
-        String savedDest = getSavedDestinationFolder();
-        if (savedDest == null || savedDest.isEmpty()) {
-            File defDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "EzShare");
-            savedDest = defDir.getAbsolutePath();
-        }
-        int standbyPort = transferServer.startStandby(savedDest, 53318);
-        discoveryService.setTrustedStandby(true, standbyPort);
+        // Start foreground Trusted-Only Standby service so saved devices can transfer even when app is closed!
+        runtime.ensureStandbyStarted();
+        EzShareBackgroundService.startStandby(this);
 
         // Inject JS interface
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidHost");
 
-        // Handle Android Share Sheet intent if launched via Share -> EzShare
+        // Handle fallback share intent forwarded from QuickShareActivity ("Choose Another Device...")
         handleIncomingShareIntent(getIntent());
 
         // Load UI from assets
         webView.loadUrl("file:///android_asset/index.html");
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+            }
+        }
     }
 
     @Override
@@ -277,15 +268,19 @@ public class MainActivity extends AppCompatActivity {
 
     private void dispatchJsEvent(String eventName, String jsonPayload) {
         runOnUiThread(() -> {
-            String script = "if (window.__ezshare_dispatch) window.__ezshare_dispatch('" + eventName + "', " + jsonPayload + ");";
-            webView.evaluateJavascript(script, null);
+            if (webView != null) {
+                String script = "if (window.__ezshare_dispatch) window.__ezshare_dispatch('" + eventName + "', " + jsonPayload + ");";
+                webView.evaluateJavascript(script, null);
+            }
         });
     }
 
     private void resolvePendingJs(int reqId, String jsonResult) {
         runOnUiThread(() -> {
-            String script = "if (window.__ezshare_resolve) window.__ezshare_resolve(" + reqId + ", " + jsonResult + ", null);";
-            webView.evaluateJavascript(script, null);
+            if (webView != null) {
+                String script = "if (window.__ezshare_resolve) window.__ezshare_resolve(" + reqId + ", " + jsonResult + ", null);";
+                webView.evaluateJavascript(script, null);
+            }
         });
     }
 
@@ -327,7 +322,7 @@ public class MainActivity extends AppCompatActivity {
                         case "openFolder":
                             String folderToOpen = payload != null && !payload.isEmpty() && !"null".equals(payload) ? payload.replace("\"", "") : "";
                             if (folderToOpen.isEmpty()) {
-                                folderToOpen = getSavedDestinationFolder();
+                                folderToOpen = runtime.getSavedDestinationFolder();
                             }
                             boolean opened = false;
                             if (folderToOpen.startsWith("content://")) {
@@ -353,28 +348,28 @@ public class MainActivity extends AppCompatActivity {
 
                         case "getLocalInfo":
                             JSONObject info = new JSONObject();
-                            info.put("deviceId", discoveryService.getDeviceId());
-                            info.put("deviceName", discoveryService.getDeviceName());
+                            info.put("deviceId", runtime.getDiscoveryService().getDeviceId());
+                            info.put("deviceName", runtime.getDiscoveryService().getDeviceName());
                             info.put("ip", DiscoveryService.getLocalIpAddress());
                             info.put("networkName", DiscoveryService.getActiveNetworkName());
                             info.put("networkType", DiscoveryService.getActiveNetworkName());
-                            info.put("trustedDevices", trustedDeviceStore.getAllPublicJsonArray());
+                            info.put("trustedDevices", runtime.getTrustedDeviceStore().getAllPublicJsonArray());
                             info.put("os", "android");
                             resolvePendingJs(id, info.toString());
                             break;
 
                         case "getTrustedDevices":
-                            resolvePendingJs(id, trustedDeviceStore.getAllPublicJson());
+                            resolvePendingJs(id, runtime.getTrustedDeviceStore().getAllPublicJson());
                             break;
 
                         case "removeTrustedDevice":
                             String remId = payload != null ? payload.replace("\"", "").trim() : "";
-                            boolean removed = trustedDeviceStore.remove(remId);
+                            boolean removed = runtime.getTrustedDeviceStore().remove(remId);
                             resolvePendingJs(id, removed ? "true" : "false");
                             break;
 
                         case "clearTrustedDevices":
-                            trustedDeviceStore.clearAll();
+                            runtime.getTrustedDeviceStore().clearAll();
                             resolvePendingJs(id, "true");
                             break;
 
@@ -390,12 +385,12 @@ public class MainActivity extends AppCompatActivity {
                             break;
 
                         case "startDiscovery":
-                            discoveryService.startSearching();
+                            runtime.getDiscoveryService().startSearching();
                             resolvePendingJs(id, "true");
                             break;
 
                         case "stopDiscovery":
-                            discoveryService.stopSearching();
+                            runtime.getDiscoveryService().stopSearching();
                             resolvePendingJs(id, "true");
                             break;
 
@@ -409,12 +404,12 @@ public class MainActivity extends AppCompatActivity {
                             String targetOs = dev.optString("os", "windows");
                             String pairCode = p.optString("pairCode", "");
                             boolean rememberDevice = p.optBoolean("rememberDevice", false);
-                            discoveryService.stopSearching();
-                            transferClient.sendFiles(
+                            runtime.getDiscoveryService().stopSearching();
+                            runtime.getTransferClient().sendFiles(
                                     ip,
                                     port,
                                     selectedFileUris,
-                                    discoveryService.getDeviceName(),
+                                    runtime.getDiscoveryService().getDeviceName(),
                                     pairCode,
                                     targetId,
                                     targetName,
@@ -425,8 +420,8 @@ public class MainActivity extends AppCompatActivity {
 
                         case "cancelSend":
                         case "cancelTransfer":
-                            transferClient.cancel();
-                            transferServer.cancelActiveTransfer();
+                            runtime.getTransferClient().cancel();
+                            runtime.getTransferServer().cancelActiveTransfer();
                             resolvePendingJs(id, "true");
                             break;
 
@@ -435,38 +430,38 @@ public class MainActivity extends AppCompatActivity {
                                     ? payload.replace("\"", "") : "";
                             String targetFolder = reqFolder;
                             if (targetFolder.isEmpty()) {
-                                targetFolder = getSavedDestinationFolder();
+                                targetFolder = runtime.getSavedDestinationFolder();
                             }
-                            if (targetFolder.isEmpty()) {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-                                    requestAllFilesAccess();
-                                }
-                                File defDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "EzShare");
-                                if (!defDir.exists()) defDir.mkdirs();
-                                targetFolder = defDir.getAbsolutePath();
-                                saveDestinationFolder(targetFolder);
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+                                requestAllFilesAccess();
                             }
+                            if (!targetFolder.startsWith("content://")) {
+                                File dir = new File(targetFolder);
+                                if (!dir.exists()) dir.mkdirs();
+                            }
+                            runtime.saveDestinationFolder(targetFolder);
 
-                            int assignedPort = transferServer.start(targetFolder, 53318);
-                            discoveryService.setReceiverReady(true, assignedPort);
+                            int assignedPort = runtime.getTransferServer().start(targetFolder, 53318);
+                            runtime.getDiscoveryService().setReceiverReady(true, assignedPort);
+                            runtime.getDiscoveryService().setTrustedStandby(true, assignedPort);
                             JSONObject res = new JSONObject();
                             res.put("port", assignedPort);
                             res.put("destinationFolder", targetFolder);
-                            res.put("pairCode", transferServer.getPairCode());
+                            res.put("pairCode", runtime.getTransferServer().getPairCode());
                             resolvePendingJs(id, res.toString());
                             break;
 
                         case "stopReceiver":
-                            discoveryService.setReceiverReady(false, 53318);
-                            transferServer.enterStandbyMode();
+                            runtime.getDiscoveryService().setReceiverReady(false, 53318);
+                            runtime.getTransferServer().enterStandbyMode();
                             resolvePendingJs(id, "true");
                             break;
 
                         case "changeDestinationFolder":
                             String newPath = payload != null && !payload.isEmpty() && !"null".equals(payload) ? payload.replace("\"", "") : "";
                             if (!newPath.isEmpty()) {
-                                saveDestinationFolder(newPath);
-                                transferServer.setDestinationFolder(newPath);
+                                runtime.saveDestinationFolder(newPath);
+                                runtime.getTransferServer().setDestinationFolder(newPath);
                                 resolvePendingJs(id, "true");
                             } else {
                                 folderPickerLauncher.launch(null);
@@ -507,18 +502,6 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
-    private void saveDestinationFolder(String folder) {
-        getSharedPreferences("ezshare_prefs", MODE_PRIVATE)
-                .edit()
-                .putString("destination_folder", folder)
-                .apply();
-    }
-
-    private String getSavedDestinationFolder() {
-        return getSharedPreferences("ezshare_prefs", MODE_PRIVATE)
-                .getString("destination_folder", "");
-    }
-
     private void requestAllFilesAccess() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
@@ -540,8 +523,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (discoveryService != null) discoveryService.stop();
-        if (transferServer != null) transferServer.stop();
-        if (transferClient != null) transferClient.cancel();
+        // Detach UI bridge cleanly WITHOUT stopping EzShareBackgroundService standby!
+        if (runtime != null) {
+            runtime.setUiBridge(null);
+            runtime.getDiscoveryService().setReceiverReady(false, 53318);
+            runtime.getTransferServer().enterStandbyMode();
+        }
     }
 }
