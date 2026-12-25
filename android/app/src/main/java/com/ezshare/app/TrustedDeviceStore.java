@@ -102,6 +102,10 @@ public class TrustedDeviceStore {
         return null;
     }
 
+    public synchronized boolean isTrusted(String deviceId) {
+        return getTokenFor(deviceId) != null;
+    }
+
     public synchronized boolean validateToken(String deviceId, String token, String updatedName, String updatedOs) {
         if (deviceId == null || token == null || deviceId.trim().isEmpty() || token.trim().isEmpty()) {
             return false;

@@ -157,6 +157,15 @@
             </div>
           </div>
 
+          <!-- Auto-Connect Quick-Send Banner (shown during right-click / saved quick-send) -->
+          <div id="quickSendBanner" class="quick-send-banner" style="display: none;">
+            <div class="banner-left">
+              <span class="spinner-xs"></span>
+              <span id="quickSendBannerText">Connecting to saved device...</span>
+            </div>
+            <button class="btn btn-ghost btn-xs" id="btnCancelQuickSend">Cancel</button>
+          </div>
+
           <div class="send-grid">
             <!-- Left Panel: Dropzone & Staged Queue -->
             <div class="panel">
@@ -193,6 +202,12 @@
                   </span>
                 </div>
                 <button class="btn btn-ghost btn-xs" id="btnToggleScan">Scan</button>
+              </div>
+
+              <!-- Quick-Pick Saved Devices (visible on Android Share Sheet & when files are staged) -->
+              <div id="savedQuickPickSection" class="quick-pick-section" style="display: none;">
+                <div class="quick-pick-label">Saved Devices (Instant Send)</div>
+                <div id="savedQuickPickList" class="devices-list"></div>
               </div>
 
               <div class="devices-list" id="discoveredDevicesList">
@@ -318,6 +333,39 @@
               <div class="ignored-list" id="ignoredAdaptersList"></div>
             </div>
 
+            <!-- Windows Startup & Shell Integration -->
+            <div class="panel">
+              <div class="panel-head">
+                <span class="panel-label">Windows Startup &amp; Right-Click Menu</span>
+                <span class="panel-meta">Seamless background sharing</span>
+              </div>
+              <div class="toggle-list">
+                <label class="toggle-row">
+                  <div class="toggle-row-copy">
+                    <span class="toggle-row-title">Start with Windows</span>
+                    <span class="toggle-row-sub">Launch quietly in the system tray at login so saved devices can transfer anytime.</span>
+                  </div>
+                  <input type="checkbox" class="switch-input" id="chkStartWithWindows" checked />
+                </label>
+
+                <label class="toggle-row">
+                  <div class="toggle-row-copy">
+                    <span class="toggle-row-title">Right-Click Explorer Menu ("Share with EzShare")</span>
+                    <span class="toggle-row-sub">Right-click any file or folder in Windows Explorer and hover to send directly to a saved device.</span>
+                  </div>
+                  <input type="checkbox" class="switch-input" id="chkContextMenu" checked />
+                </label>
+
+                <label class="toggle-row">
+                  <div class="toggle-row-copy">
+                    <span class="toggle-row-title">Keep running in system tray when closed</span>
+                    <span class="toggle-row-sub">Closing the window minimizes to tray for instant background receiving from saved devices.</span>
+                  </div>
+                  <input type="checkbox" class="switch-input" id="chkRunInBackground" checked />
+                </label>
+              </div>
+            </div>
+
             <!-- Firewall + Auto-Update Two-Column Grid -->
             <div class="two-col-grid">
               <div class="panel">
@@ -333,7 +381,7 @@
 
               <div class="panel">
                 <div class="panel-head">
-                  <span class="panel-label">GitHub Auto-Update (<span class="mono" id="modalAppVersion">v3.3.0</span>)</span>
+                  <span class="panel-label">GitHub Auto-Update (<span class="mono" id="modalAppVersion">v4.0.0</span>)</span>
                   <label class="toggle-inline">
                     <input type="checkbox" id="chkAutoUpdate" checked />
                     <span>Auto</span>

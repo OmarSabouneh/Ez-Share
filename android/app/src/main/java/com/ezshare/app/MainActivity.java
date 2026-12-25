@@ -42,6 +42,8 @@ public class MainActivity extends AppCompatActivity {
     private final List<Uri> selectedFileUris = new ArrayList<>();
     private Uri selectedFolderUri;
     private int currentReqId = 0;
+    private boolean webViewLoaded = false;
+    private String pendingQuickSendJson = null;
 
     private ActivityResultLauncher<String[]> filePickerLauncher;
     private ActivityResultLauncher<Uri> folderPickerLauncher;
@@ -61,7 +63,18 @@ public class MainActivity extends AppCompatActivity {
         settings.setAllowContentAccess(true);
 
         webView.setWebChromeClient(new WebChromeClient());
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                webViewLoaded = true;
+                if (pendingQuickSendJson != null) {
+                    String payload = pendingQuickSendJson;
+                    pendingQuickSendJson = null;
+                    dispatchJsEvent("quick-send-requested", payload);
+                }
+            }
+        });
 
         // Setup Pickers
         filePickerLauncher = registerForActivityResult(
@@ -121,6 +134,7 @@ public class MainActivity extends AppCompatActivity {
         discoveryService = new DiscoveryService(this, devicesJson ->
                 dispatchJsEvent("devices-updated", devicesJson)
         );
+        discoveryService.setTrustedDeviceStore(trustedDeviceStore);
 
         transferServer = new TransferServer(this, new TransferServer.ServerCallback() {
             @Override
@@ -179,11 +193,86 @@ public class MainActivity extends AppCompatActivity {
 
         discoveryService.start();
 
+        // Enable Trusted-Only Standby while app is open so saved devices can send seamlessly
+        String savedDest = getSavedDestinationFolder();
+        if (savedDest == null || savedDest.isEmpty()) {
+            File defDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "EzShare");
+            savedDest = defDir.getAbsolutePath();
+        }
+        int standbyPort = transferServer.startStandby(savedDest, 53318);
+        discoveryService.setTrustedStandby(true, standbyPort);
+
         // Inject JS interface
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidHost");
 
+        // Handle Android Share Sheet intent if launched via Share -> EzShare
+        handleIncomingShareIntent(getIntent());
+
         // Load UI from assets
         webView.loadUrl("file:///android_asset/index.html");
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingShareIntent(intent);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void handleIncomingShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            return;
+        }
+
+        List<Uri> sharedUris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (uri != null) sharedUris.add(uri);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) sharedUris.addAll(list);
+        }
+
+        if (sharedUris.isEmpty() && intent.getClipData() != null) {
+            ClipData clip = intent.getClipData();
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) sharedUris.add(u);
+            }
+        }
+
+        if (sharedUris.isEmpty()) return;
+
+        selectedFileUris.clear();
+        JSONArray filesArr = new JSONArray();
+        for (Uri uri : sharedUris) {
+            selectedFileUris.add(uri);
+            try {
+                JSONObject f = new JSONObject();
+                f.put("path", uri.toString());
+                f.put("name", getDisplayName(uri));
+                f.put("size", getFileSize(uri));
+                filesArr.put(f);
+            } catch (Exception ignored) {}
+        }
+
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("targetDeviceId", "");
+            payload.put("targetDeviceName", "");
+            payload.put("fromShareSheet", true);
+            payload.put("files", filesArr);
+            String json = payload.toString();
+
+            if (webViewLoaded) {
+                dispatchJsEvent("quick-send-requested", json);
+            } else {
+                pendingQuickSendJson = json;
+            }
+        } catch (Exception ignored) {}
     }
 
     private void dispatchJsEvent(String eventName, String jsonPayload) {
@@ -289,6 +378,12 @@ public class MainActivity extends AppCompatActivity {
                             resolvePendingJs(id, "true");
                             break;
 
+                        case "getPendingQuickSend":
+                            String pq = pendingQuickSendJson;
+                            pendingQuickSendJson = null;
+                            resolvePendingJs(id, pq != null ? pq : "null");
+                            break;
+
                         case "setTheme":
                             applySystemBarTheme(payload);
                             resolvePendingJs(id, "true");
@@ -363,7 +458,7 @@ public class MainActivity extends AppCompatActivity {
 
                         case "stopReceiver":
                             discoveryService.setReceiverReady(false, 53318);
-                            transferServer.stop();
+                            transferServer.enterStandbyMode();
                             resolvePendingJs(id, "true");
                             break;
 

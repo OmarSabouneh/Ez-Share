@@ -120,6 +120,9 @@ public class TransferServer : IDisposable
 
     public int Port { get; private set; } = DefaultPort;
     public string PairCode { get; private set; } = "";
+    public bool TrustedOnlyMode { get; private set; }
+    public bool IsListening { get; private set; }
+    public string DestinationFolder => _destinationFolder ?? "";
 
     public event Action<HandshakeRequest>? TransferRequested;
     public event Action<TransferProgressData>? TransferProgress;
@@ -133,11 +136,36 @@ public class TransferServer : IDisposable
         _receiverName = receiverName ?? Environment.MachineName;
     }
 
+    public int StartStandby(string destinationFolder, int preferredPort = DefaultPort)
+    {
+        _destinationFolder = destinationFolder;
+        TrustedOnlyMode = true;
+        PairCode = "";
+        return EnsureListening(preferredPort);
+    }
+
     public int Start(string destinationFolder, int preferredPort = DefaultPort)
     {
         _destinationFolder = destinationFolder;
-        _cts = new CancellationTokenSource();
+        TrustedOnlyMode = false;
         PairCode = new Random().Next(1000, 10000).ToString();
+        return EnsureListening(preferredPort);
+    }
+
+    public void EnterStandbyMode()
+    {
+        TrustedOnlyMode = true;
+        PairCode = "";
+    }
+
+    private int EnsureListening(int preferredPort)
+    {
+        if (IsListening && _listener != null)
+        {
+            return Port;
+        }
+
+        _cts = new CancellationTokenSource();
 
         int port = preferredPort;
         while (port < preferredPort + 10)
@@ -147,6 +175,7 @@ public class TransferServer : IDisposable
                 _listener = new TcpListener(IPAddress.Any, port);
                 _listener.Start();
                 Port = port;
+                IsListening = true;
                 break;
             }
             catch (SocketException)
@@ -155,7 +184,10 @@ public class TransferServer : IDisposable
             }
         }
 
-        Task.Run(() => AcceptLoopAsync(_cts.Token));
+        if (IsListening)
+        {
+            Task.Run(() => AcceptLoopAsync(_cts.Token));
+        }
         return Port;
     }
 
@@ -284,7 +316,23 @@ public class TransferServer : IDisposable
                         }
                     }
 
-                    // 2. Otherwise verify 4-digit pairing code (100% backward compatible with v1.2-v2.0 peers)
+                    // 2. Otherwise check if we're in Trusted-Only Standby (reject untrusted peers cleanly)
+                    if (!authenticatedByTrust && TrustedOnlyMode)
+                    {
+                        bool hadToken = !string.IsNullOrWhiteSpace(_currentSession?.TrustToken);
+                        _currentSession = null;
+                        await SendResponseAsync(
+                            stream,
+                            403,
+                            "Forbidden",
+                            "application/json",
+                            hadToken
+                                ? "{\"accepted\":false,\"trustRevoked\":true,\"error\":\"Saved device trust was removed on this receiver. Open Receive mode to pair again.\"}"
+                                : "{\"accepted\":false,\"error\":\"Receiver is in saved-devices standby mode. Open Receive mode on the target device.\"}");
+                        return;
+                    }
+
+                    // 3. Otherwise verify 4-digit pairing code (100% backward compatible with v1.2-v3.3 peers)
                     if (!authenticatedByTrust)
                     {
                         if (!string.IsNullOrEmpty(PairCode) &&
@@ -527,8 +575,10 @@ public class TransferServer : IDisposable
 
     public void Dispose()
     {
+        IsListening = false;
         _cts?.Cancel();
-        _listener?.Stop();
+        try { _listener?.Stop(); } catch { }
+        _listener = null;
         _currentSession = null;
     }
 }

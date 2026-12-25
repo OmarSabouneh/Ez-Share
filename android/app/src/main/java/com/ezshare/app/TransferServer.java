@@ -46,6 +46,7 @@ public class TransferServer {
     private ServerSocket serverSocket;
     private Thread serverThread;
     private volatile boolean isRunning = false;
+    private volatile boolean trustedOnlyMode = false;
     private String destinationFolder;
     private String pairCode = "";
 
@@ -62,11 +63,31 @@ public class TransferServer {
         this.receiverName = receiverName;
     }
 
+    public synchronized int startStandby(String destinationFolder, int preferredPort) {
+        this.destinationFolder = destinationFolder;
+        this.trustedOnlyMode = true;
+        this.pairCode = "";
+        return ensureListening(preferredPort);
+    }
+
     public synchronized int start(String destinationFolder, int preferredPort) {
         this.destinationFolder = destinationFolder;
+        this.trustedOnlyMode = false;
+        this.pairCode = String.format(java.util.Locale.US, "%04d", new java.util.Random().nextInt(9000) + 1000);
+        return ensureListening(preferredPort);
+    }
+
+    public synchronized void enterStandbyMode() {
+        this.trustedOnlyMode = true;
+        this.pairCode = "";
+    }
+
+    private synchronized int ensureListening(int preferredPort) {
+        if (this.isRunning && this.serverSocket != null && !this.serverSocket.isClosed()) {
+            return this.port;
+        }
         this.port = preferredPort;
         this.isRunning = true;
-        this.pairCode = String.format(java.util.Locale.US, "%04d", new java.util.Random().nextInt(9000) + 1000);
 
         for (int p = preferredPort; p < preferredPort + 10; p++) {
             try {
@@ -194,7 +215,17 @@ public class TransferServer {
                     }
                 }
 
-                // 2. Fallback to 4-digit pairing code (backward compatible with v1.2-v2.0)
+                // 2. Reject untrusted peers cleanly when in Trusted-Only Standby
+                if (!authenticatedByTrust && this.trustedOnlyMode) {
+                    currentSession = null;
+                    sendHttpResponse(out, 403, "Forbidden", "application/json",
+                            !senderToken.isEmpty()
+                                    ? "{\"accepted\":false,\"trustRevoked\":true,\"error\":\"Saved device trust was removed on this receiver. Open Receive mode to pair again.\"}"
+                                    : "{\"accepted\":false,\"error\":\"Receiver is in saved-devices standby mode. Open Receive mode on the target device.\"}");
+                    return;
+                }
+
+                // 3. Fallback to 4-digit pairing code (backward compatible with v1.2-v3.3)
                 if (!authenticatedByTrust) {
                     if (this.pairCode != null && !this.pairCode.isEmpty() && !this.pairCode.equals(senderCode)) {
                         currentSession = null;

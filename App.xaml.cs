@@ -13,6 +13,9 @@ namespace EzShare;
 public partial class App : Application
 {
     public static Task<CoreWebView2Environment>? PrewarmedWebViewEnvTask { get; private set; }
+    public static SingleInstanceService? SingleInstance { get; private set; }
+    public static bool StartMinimizedToTray { get; private set; }
+    public static InstanceCommandMessage? InitialQuickSend { get; set; }
 
     public App()
     {
@@ -28,6 +31,55 @@ public partial class App : Application
             Environment.Exit(ok ? 0 : 1);
             return;
         }
+
+        // Parse launch arguments (--background, --quick-send <deviceId> <path>)
+        InstanceCommandMessage? launchCommand = null;
+        for (int i = 0; i < e.Args.Length; i++)
+        {
+            if (string.Equals(e.Args[i], "--background", StringComparison.OrdinalIgnoreCase))
+            {
+                StartMinimizedToTray = true;
+            }
+            else if (string.Equals(e.Args[i], "--quick-send", StringComparison.OrdinalIgnoreCase))
+            {
+                string targetId = (i + 1 < e.Args.Length) ? e.Args[i + 1] : "";
+                string targetPath = (i + 2 < e.Args.Length) ? e.Args[i + 2] : "";
+                if (!string.IsNullOrWhiteSpace(targetPath))
+                {
+                    launchCommand = new InstanceCommandMessage
+                    {
+                        Action = "quick-send",
+                        TargetDeviceId = targetId,
+                        Path = targetPath
+                    };
+                }
+                break;
+            }
+        }
+
+        // Single-instance check: forward quick-send or activate signal to running instance
+        SingleInstance = new SingleInstanceService();
+        if (!SingleInstance.TryAcquirePrimary())
+        {
+            if (launchCommand != null)
+            {
+                SingleInstance.SendToPrimaryInstance(launchCommand, timeoutMs: 2500);
+            }
+            else if (!StartMinimizedToTray)
+            {
+                SingleInstance.SendToPrimaryInstance(new InstanceCommandMessage { Action = "activate" }, timeoutMs: 1500);
+            }
+            SingleInstance.Dispose();
+            Environment.Exit(0);
+            return;
+        }
+
+        InitialQuickSend = launchCommand;
+        if (launchCommand != null)
+        {
+            StartMinimizedToTray = false;
+        }
+        SingleInstance.StartListening();
 
         // 1. Enable .NET Multicore JIT profiling for faster subsequent cold launches
         try

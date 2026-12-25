@@ -134,19 +134,23 @@ public class DiscoveryService : IDisposable
     private UdpClient? _udpClient;
     private CancellationTokenSource? _cts;
     private readonly ConcurrentDictionary<string, DeviceInfo> _discoveredDevices = new();
+    private readonly TrustedDeviceStore? _trustedDevices;
     private int _receiverPort = 53318;
+    private int _standbyPort = 53318;
     private string? _preferredAdapterId;
 
     public bool IsReceiving { get; private set; }
+    public bool IsTrustedStandby { get; private set; }
     public bool IsSearching { get; private set; }
 
     public event Action<List<DeviceInfo>>? DevicesUpdated;
     public event Action<NetworkStatusInfo>? NetworkStatusChanged;
 
-    public DiscoveryService(string? deviceId = null, string? deviceName = null)
+    public DiscoveryService(string? deviceId = null, string? deviceName = null, TrustedDeviceStore? trustedDevices = null)
     {
         DeviceId = deviceId ?? $"win_{Environment.MachineName}_{Guid.NewGuid().ToString("N").Substring(0, 6)}";
         DeviceName = deviceName ?? Environment.MachineName;
+        _trustedDevices = trustedDevices;
     }
 
     public void Start()
@@ -214,6 +218,12 @@ public class DiscoveryService : IDisposable
     {
         IsReceiving = isReady;
         _receiverPort = httpPort;
+    }
+
+    public void SetTrustedStandby(bool enabled, int httpPort = 53318)
+    {
+        IsTrustedStandby = enabled;
+        _standbyPort = httpPort;
     }
 
     public void StartSearching()
@@ -300,17 +310,31 @@ public class DiscoveryService : IDisposable
 
                 var action = actionElem.GetString();
 
-                // 1. If we are in "Receive" mode and someone is looking for receivers
-                if (action == "DISCOVER_RECEIVERS" && IsReceiving)
+                // 1. If we are in "Receive" mode OR in "Trusted Standby" for a saved device
+                if (action == "DISCOVER_RECEIVERS" && (IsReceiving || IsTrustedStandby))
                 {
+                    string senderId = "";
                     if (root.TryGetProperty("sender", out var senderElem) &&
-                        senderElem.TryGetProperty("id", out var sid) && sid.GetString() == DeviceId)
+                        senderElem.TryGetProperty("id", out var sid))
+                    {
+                        senderId = sid.GetString() ?? "";
+                    }
+
+                    if (senderId == DeviceId)
                     {
                         continue; // skip self
                     }
 
+                    bool allowedToReply = IsReceiving ||
+                                          (IsTrustedStandby && _trustedDevices != null && _trustedDevices.IsTrusted(senderId));
+                    if (!allowedToReply)
+                    {
+                        continue; // stay completely invisible to unknown devices during standby
+                    }
+
                     // Pick the local LAN IP on the exact same subnet as the requester (or active LAN adapter)
                     var matchingIp = GetMatchingLocalIpForRemote(remoteIp, _preferredAdapterId);
+                    int activePort = IsReceiving ? _receiverPort : _standbyPort;
 
                     var reply = new
                     {
@@ -322,7 +346,7 @@ public class DiscoveryService : IDisposable
                             name = DeviceName,
                             os = "windows",
                             ip = matchingIp,
-                            port = _receiverPort,
+                            port = activePort,
                             supportsTrust = true
                         }
                     };

@@ -35,6 +35,7 @@ if (window.AndroidHost && !window.ezshare) {
     getTrustedDevices: () => callAndroid('getTrustedDevices'),
     removeTrustedDevice: (deviceId) => callAndroid('removeTrustedDevice', deviceId),
     clearTrustedDevices: () => callAndroid('clearTrustedDevices'),
+    getPendingQuickSend: () => callAndroid('getPendingQuickSend'),
     setTheme: (themeMeta) => callAndroid('setTheme', themeMeta),
     startDiscovery: () => callAndroid('startDiscovery'),
     stopDiscovery: () => callAndroid('stopDiscovery'),
@@ -53,6 +54,10 @@ if (window.AndroidHost && !window.ezshare) {
     onTrustedDevicesUpdated: (cb) => {
       _listeners['trusted-devices-updated'] = _listeners['trusted-devices-updated'] || [];
       _listeners['trusted-devices-updated'].push(cb);
+    },
+    onQuickSendRequested: (cb) => {
+      _listeners['quick-send-requested'] = _listeners['quick-send-requested'] || [];
+      _listeners['quick-send-requested'].push(cb);
     },
     onTransferProgress: (cb) => {
       _listeners['transfer-progress'] = _listeners['transfer-progress'] || [];
@@ -98,7 +103,7 @@ const State = {
   receiverPairCode: '',
   localInfo: {
     deviceName: 'This Device',
-    version: '3.3.0',
+    version: '4.0.0',
     ip: '127.0.0.1',
     os: 'windows',
     networkName: '',
@@ -112,6 +117,7 @@ const State = {
   updateDismissed: false,
   autoRestartCountdownTimer: null,
   iconThemeOverride: 'auto',
+  pendingAutoSend: null, // { deviceId, deviceName, timeoutId }
   lastTargetDevice: null,
   pendingPairDevice: null,
   speedHistory: [],
@@ -780,12 +786,149 @@ function updateScanUI() {
   if (toggleBtn) toggleBtn.textContent = State.isScanning ? 'Stop' : 'Scan';
 }
 
+// ==========================================================================
+// Seamless Quick-Send (Windows Right-Click & Android Share Sheet)
+// ==========================================================================
+
+function cancelPendingAutoSend() {
+  if (State.pendingAutoSend && State.pendingAutoSend.timeoutId) {
+    clearTimeout(State.pendingAutoSend.timeoutId);
+  }
+  State.pendingAutoSend = null;
+  const banner = document.getElementById('quickSendBanner');
+  if (banner) banner.style.display = 'none';
+}
+
+function beginAutoSendToSavedDevice(deviceId, deviceName) {
+  cancelPendingAutoSend();
+
+  const existing = (State.discoveredDevices || []).find(
+    d => String(d.id || '').toLowerCase() === String(deviceId || '').toLowerCase()
+  );
+  if (existing && State.stagedFiles.length > 0) {
+    initiateTransferToDevice(existing, '', false);
+    return;
+  }
+
+  const label = deviceName || 'saved device';
+  const banner = document.getElementById('quickSendBanner');
+  const text = document.getElementById('quickSendBannerText');
+  if (text) text.textContent = `Connecting to ${label} on your local network...`;
+  if (banner) banner.style.display = 'flex';
+
+  if (!State.isScanning) startLanScan();
+
+  const timeoutId = setTimeout(() => {
+    if (State.pendingAutoSend && State.pendingAutoSend.deviceId === deviceId) {
+      cancelPendingAutoSend();
+      showToast(`${label} wasn't found on your LAN. Make sure EzShare is open or running in the tray on it.`, 'error');
+    }
+  }, 8500);
+
+  State.pendingAutoSend = { deviceId, deviceName: label, timeoutId };
+}
+
+function tryFulfillPendingAutoSend() {
+  if (!State.pendingAutoSend || State.stagedFiles.length === 0 || State.activeOverlay === 'transferActive') {
+    return;
+  }
+  const targetId = String(State.pendingAutoSend.deviceId || '').toLowerCase();
+  const found = (State.discoveredDevices || []).find(
+    d => String(d.id || '').toLowerCase() === targetId
+  );
+  if (found) {
+    cancelPendingAutoSend();
+    initiateTransferToDevice(found, '', false);
+  }
+}
+
+function handleQuickSendPayload(payload) {
+  if (!payload || !Array.isArray(payload.files) || payload.files.length === 0) return;
+
+  State.activeOverlay = null;
+  State.activeTab = 'send';
+  State.stagedFiles = [...payload.files];
+  renderStagedFiles();
+  renderActiveView();
+
+  if (!State.isScanning) startLanScan();
+
+  if (payload.targetDeviceId) {
+    beginAutoSendToSavedDevice(payload.targetDeviceId, payload.targetDeviceName || '');
+  } else if (payload.fromShareSheet) {
+    showToast(`Ready to send ${payload.files.length} shared file${payload.files.length > 1 ? 's' : ''}. Choose a saved or nearby device.`, 'info');
+  }
+}
+
+function renderSavedQuickPick() {
+  const section = document.getElementById('savedQuickPickSection');
+  const list = document.getElementById('savedQuickPickList');
+  if (!section || !list) return;
+
+  const saved = Array.isArray(State.trustedDevices) ? State.trustedDevices : [];
+  if (saved.length === 0 || State.stagedFiles.length === 0) {
+    section.style.display = 'none';
+    return;
+  }
+
+  section.style.display = 'block';
+  list.innerHTML = '';
+
+  const discoveredMap = new Map();
+  (State.discoveredDevices || []).forEach(d => {
+    if (d && d.id) discoveredMap.set(String(d.id).toLowerCase(), d);
+  });
+
+  saved.forEach(dev => {
+    const onlinePeer = discoveredMap.get(String(dev.deviceId || '').toLowerCase());
+    const isAndroid = (dev.os || '').toLowerCase() === 'android';
+    const icon = isAndroid
+      ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>`
+      : `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>`;
+
+    const row = document.createElement('div');
+    row.className = `device-row trusted${onlinePeer ? '' : ' offline-saved'}`;
+    row.innerHTML = `
+      <div class="device-row-left">
+        <div class="device-icon">${icon}</div>
+        <div class="device-info">
+          <div class="device-name-line">
+            <span class="device-name">${escapeHtml(dev.deviceName || 'Saved Device')}</span>
+            <span class="trusted-pill">${onlinePeer ? 'Online' : 'Saved'}</span>
+          </div>
+          <div class="device-sub mono">${onlinePeer ? `${escapeHtml(onlinePeer.ip)}:${onlinePeer.port}` : `${escapeHtml(dev.os || 'Device')} • Tap to connect`}</div>
+        </div>
+      </div>
+      <span class="device-cta">${onlinePeer ? 'Send Now' : 'Connect'}</span>
+    `;
+
+    row.addEventListener('click', () => {
+      if (onlinePeer) {
+        cancelPendingAutoSend();
+        initiateTransferToDevice(onlinePeer, '', false);
+      } else {
+        beginAutoSendToSavedDevice(dev.deviceId, dev.deviceName);
+      }
+    });
+
+    list.appendChild(row);
+  });
+}
+
 function renderDiscoveredDevices() {
+  renderSavedQuickPick();
+
   const container = document.getElementById('discoveredDevicesList');
   if (!container) return;
 
-  const devices = State.discoveredDevices || [];
+  // Avoid duplicating online saved devices that are already shown in the Saved Quick-Pick section
+  const showingQuickPick = Array.isArray(State.trustedDevices) && State.trustedDevices.length > 0 && State.stagedFiles.length > 0;
+  const devices = (State.discoveredDevices || []).filter(d => !(showingQuickPick && isDeviceTrusted(d.id)));
   if (devices.length === 0) {
+    if (showingQuickPick) {
+      container.innerHTML = '';
+      return;
+    }
     const title = State.isScanning
       ? 'Looking for receivers on your LAN...'
       : (State.stagedFiles.length > 0 ? 'No receivers found yet' : 'Select files to scan for receivers');
@@ -1327,6 +1470,34 @@ function setupEventListeners() {
     if (window.ezshare.openIconsFolder) window.ezshare.openIconsFolder();
   });
 
+  // Quick-Send Cancel button
+  document.getElementById('btnCancelQuickSend')?.addEventListener('click', () => {
+    cancelPendingAutoSend();
+    showToast('Quick-send cancelled.', 'info');
+  });
+
+  // Windows Startup, Explorer Context Menu, & System Tray Toggles
+  document.getElementById('chkStartWithWindows')?.addEventListener('change', async (e) => {
+    if (!window.ezshare.setStartWithWindows) return;
+    const enabled = !!e.target.checked;
+    await window.ezshare.setStartWithWindows(enabled);
+    showToast(enabled ? 'EzShare will start quietly with Windows.' : 'Removed EzShare from Windows startup.', 'info');
+  });
+
+  document.getElementById('chkContextMenu')?.addEventListener('change', async (e) => {
+    if (!window.ezshare.setContextMenuEnabled) return;
+    const enabled = !!e.target.checked;
+    await window.ezshare.setContextMenuEnabled(enabled);
+    showToast(enabled ? '"Share with EzShare" added to Windows right-click menu.' : 'Removed "Share with EzShare" from right-click menu.', 'info');
+  });
+
+  document.getElementById('chkRunInBackground')?.addEventListener('change', async (e) => {
+    if (!window.ezshare.setRunInBackground) return;
+    const enabled = !!e.target.checked;
+    await window.ezshare.setRunInBackground(enabled);
+    showToast(enabled ? 'Closing window will minimize EzShare to the system tray.' : 'Closing window will quit EzShare completely.', 'info');
+  });
+
   // Active Transfer & Complete Actions
   document.getElementById('btnCancelTransfer')?.addEventListener('click', async () => {
     try {
@@ -1377,7 +1548,14 @@ function setupIPCListeners() {
   window.ezshare.onDevicesUpdated((devices) => {
     State.discoveredDevices = Array.isArray(devices) ? devices : [];
     renderDiscoveredDevices();
+    tryFulfillPendingAutoSend();
   });
+
+  if (window.ezshare.onQuickSendRequested) {
+    window.ezshare.onQuickSendRequested((payload) => {
+      handleQuickSendPayload(payload);
+    });
+  }
 
   window.ezshare.onTransferRequested((data) => {
     State.mode = 'receiver';
@@ -1540,6 +1718,15 @@ async function initApp() {
       State.iconThemeOverride = State.localInfo.iconThemeOverride || 'auto';
       populateIconPaletteDropdown();
       updateWindowsIconPreview();
+
+      // Hydrate Windows integration toggles
+      const chkStart = document.getElementById('chkStartWithWindows');
+      const chkCtx = document.getElementById('chkContextMenu');
+      const chkBg = document.getElementById('chkRunInBackground');
+      if (chkStart && typeof State.localInfo.startWithWindows === 'boolean') chkStart.checked = State.localInfo.startWithWindows;
+      if (chkCtx && typeof State.localInfo.contextMenuEnabled === 'boolean') chkCtx.checked = State.localInfo.contextMenuEnabled;
+      if (chkBg && typeof State.localInfo.runInBackground === 'boolean') chkBg.checked = State.localInfo.runInBackground;
+
       // Pre-generate all 16 palette .ico files into %LocalAppData%\EzShare\icons
       if (window.ezshare.syncAllThemeIcons && window.EzShareThemes) {
         const specs = window.EzShareThemes.list.map(t => ({
@@ -1558,6 +1745,12 @@ async function initApp() {
     updateSavedDevicesUI();
     updateReceiveUI();
     if (State.localInfo.updateStatus) updateAutoUpdateUI(State.localInfo.updateStatus);
+
+    // Check if launched via Windows right-click menu or Android Share Sheet
+    if (window.ezshare.getPendingQuickSend) {
+      const pending = await window.ezshare.getPendingQuickSend();
+      if (pending) handleQuickSendPayload(pending);
+    }
   } catch (err) {
     console.error('Failed to initialize local info:', err);
   }

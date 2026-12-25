@@ -44,7 +44,10 @@ public class DiscoveryService {
     private volatile boolean isRunning = false;
     private volatile boolean isSearching = false;
     private volatile boolean isReceiving = false;
+    private volatile boolean isTrustedStandby = false;
     private int receiverPort = 53318;
+    private int standbyPort = 53318;
+    private TrustedDeviceStore trustedDevices;
 
     private WifiManager.MulticastLock multicastLock;
     private final Map<String, DeviceInfo> discoveredDevices = new ConcurrentHashMap<>();
@@ -104,9 +107,18 @@ public class DiscoveryService {
         cleanupThread.start();
     }
 
+    public synchronized void setTrustedDeviceStore(TrustedDeviceStore store) {
+        this.trustedDevices = store;
+    }
+
     public synchronized void setReceiverReady(boolean ready, int port) {
         this.isReceiving = ready;
         this.receiverPort = port;
+    }
+
+    public synchronized void setTrustedStandby(boolean enabled, int port) {
+        this.isTrustedStandby = enabled;
+        this.standbyPort = port;
     }
 
     public synchronized void startSearching() {
@@ -183,17 +195,21 @@ public class DiscoveryService {
 
             String action = obj.optString("action");
 
-            // 1. In Receive mode and received discovery probe
-            if ("DISCOVER_RECEIVERS".equals(action) && isReceiving) {
+            // 1. In Receive mode OR Trusted Standby for a saved device
+            if ("DISCOVER_RECEIVERS".equals(action) && (isReceiving || isTrustedStandby)) {
                 JSONObject sender = obj.optJSONObject("sender");
-                if (sender != null && deviceId.equals(sender.optString("id"))) return;
+                String senderId = sender != null ? sender.optString("id", "") : "";
+                if (deviceId.equals(senderId)) return;
+
+                boolean allowed = isReceiving || (isTrustedStandby && trustedDevices != null && trustedDevices.isTrusted(senderId));
+                if (!allowed) return;
 
                 JSONObject dev = new JSONObject();
                 dev.put("id", deviceId);
                 dev.put("name", deviceName);
                 dev.put("os", "android");
                 dev.put("ip", getLocalIpAddress());
-                dev.put("port", receiverPort);
+                dev.put("port", isReceiving ? receiverPort : standbyPort);
                 dev.put("supportsTrust", true);
 
                 JSONObject reply = new JSONObject();

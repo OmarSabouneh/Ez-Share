@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using EzShare.Services;
@@ -22,6 +24,21 @@ public partial class MainWindow : Window
     private readonly string _deviceId;
     private readonly string _deviceName;
 
+    private System.Windows.Forms.NotifyIcon? _trayIcon;
+    private bool _allowClose;
+    private bool _runInBackground;
+    private bool _startWithWindows;
+    private bool _contextMenuEnabled;
+    private bool _webViewReady;
+
+    // Multi-file right-click batch collector
+    private readonly object _quickSendLock = new();
+    private readonly List<string> _queuedQuickSendPaths = new();
+    private string _queuedQuickSendTargetId = "";
+    private Timer? _quickSendDebounceTimer;
+    private object? _pendingQuickSendPayload;
+    private readonly List<string> _tempZipCleanupPaths = new();
+
     public MainWindow()
     {
         InitializeComponent();
@@ -32,9 +49,13 @@ public partial class MainWindow : Window
         var autoUpdateSetting = LoadConfigValue("AutoUpdateEnabled");
         bool autoUpdateEnabled = !string.Equals(autoUpdateSetting, "false", StringComparison.OrdinalIgnoreCase);
 
+        _startWithWindows = !string.Equals(LoadConfigValue("StartWithWindows"), "false", StringComparison.OrdinalIgnoreCase);
+        _contextMenuEnabled = !string.Equals(LoadConfigValue("ContextMenuEnabled"), "false", StringComparison.OrdinalIgnoreCase);
+        _runInBackground = !string.Equals(LoadConfigValue("RunInBackground"), "false", StringComparison.OrdinalIgnoreCase);
+
         _trustedDevices = new TrustedDeviceStore();
         _updateService = new UpdateService(autoUpdateEnabled);
-        _discoveryService = new DiscoveryService(_deviceId, _deviceName);
+        _discoveryService = new DiscoveryService(_deviceId, _deviceName, _trustedDevices);
         _transferServer = new TransferServer(_trustedDevices, _deviceId, _deviceName);
         _transferClient = new TransferClient(_trustedDevices, _deviceId);
 
@@ -46,13 +67,274 @@ public partial class MainWindow : Window
 
         // Apply saved theme brushes & cached icon BEFORE the window is painted (Frame 0, zero flash!)
         ApplySavedThemeChromeOnBoot();
+        InitializeSystemTray();
+
+        if (App.StartMinimizedToTray)
+        {
+            ShowInTaskbar = false;
+            WindowState = WindowState.Minimized;
+            Visibility = Visibility.Hidden;
+        }
 
         StateChanged += (s, e) => UpdateMaximizeIcon();
 
         WireUpEvents();
 
+        if (App.SingleInstance != null)
+        {
+            App.SingleInstance.CommandReceived += OnSingleInstanceCommandReceived;
+        }
+
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
+
+        // If started in background with Windows, immediately boot background services (Loaded won't fire while hidden!)
+        if (App.StartMinimizedToTray)
+        {
+            StartBackgroundServices();
+        }
+    }
+
+    private void StartBackgroundServices()
+    {
+        _ = Task.Run(() =>
+        {
+            _discoveryService.Start();
+            var folder = LoadSavedDestinationFolder();
+            int standbyPort = _transferServer.StartStandby(folder);
+            _discoveryService.SetTrustedStandby(true, standbyPort);
+            SyncShellIntegrations();
+        });
+    }
+
+    private void InitializeSystemTray()
+    {
+        try
+        {
+            _trayIcon = new System.Windows.Forms.NotifyIcon
+            {
+                Text = "EzShare — Local LAN File Transfer",
+                Visible = true
+            };
+
+            UpdateTrayIconImage();
+
+            var menu = new System.Windows.Forms.ContextMenuStrip();
+            menu.Items.Add("Open EzShare", null, (s, e) => Dispatcher.Invoke(RestoreFromTray));
+            menu.Items.Add("Open Downloads Folder", null, (s, e) =>
+            {
+                var folder = LoadSavedDestinationFolder();
+                if (Directory.Exists(folder))
+                {
+                    Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
+                }
+            });
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+            menu.Items.Add("Quit EzShare", null, (s, e) => Dispatcher.Invoke(() =>
+            {
+                _allowClose = true;
+                Close();
+            }));
+
+            _trayIcon.ContextMenuStrip = menu;
+            _trayIcon.MouseClick += (s, e) =>
+            {
+                if (e.Button == System.Windows.Forms.MouseButtons.Left)
+                {
+                    Dispatcher.Invoke(RestoreFromTray);
+                }
+            };
+            _trayIcon.BalloonTipClicked += (s, e) =>
+            {
+                try
+                {
+                    var folder = LoadSavedDestinationFolder();
+                    if (Directory.Exists(folder))
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
+                    }
+                }
+                catch { }
+            };
+        }
+        catch { }
+    }
+
+    private void UpdateTrayIconImage()
+    {
+        if (_trayIcon == null) return;
+        try
+        {
+            var iconPath = GetCurrentEffectiveIconPath();
+            if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
+            {
+                using var ico = new System.Drawing.Icon(iconPath);
+                _trayIcon.Icon = (System.Drawing.Icon)ico.Clone();
+            }
+        }
+        catch { }
+    }
+
+    private string GetCurrentEffectiveIconPath()
+    {
+        var savedThemeId = LoadConfigValue("ThemeId") ?? "paper-pine";
+        var iconOverride = LoadConfigValue("IconThemeOverride") ?? "auto";
+        var effectiveId = !string.Equals(iconOverride, "auto", StringComparison.OrdinalIgnoreCase)
+            ? iconOverride
+            : savedThemeId;
+        var cachedIco = ThemeIconService.GetIconPathForTheme(effectiveId);
+        if (File.Exists(cachedIco)) return cachedIco;
+        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "icon.ico");
+    }
+
+    private void HideToTray()
+    {
+        ShowInTaskbar = false;
+        Hide();
+    }
+
+    private void RestoreFromTray()
+    {
+        ShowInTaskbar = true;
+        Show();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+    }
+
+    private void OnSingleInstanceCommandReceived(InstanceCommandMessage msg)
+    {
+        if (string.Equals(msg.Action, "activate", StringComparison.OrdinalIgnoreCase))
+        {
+            Dispatcher.Invoke(RestoreFromTray);
+            return;
+        }
+
+        if (string.Equals(msg.Action, "quick-send", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(msg.Path))
+        {
+            EnqueueQuickSendItem(msg.TargetDeviceId, msg.Path);
+        }
+    }
+
+    private void EnqueueQuickSendItem(string targetDeviceId, string fileOrFolderPath)
+    {
+        lock (_quickSendLock)
+        {
+            if (_queuedQuickSendPaths.Count == 0 || !string.IsNullOrWhiteSpace(targetDeviceId))
+            {
+                _queuedQuickSendTargetId = targetDeviceId ?? "";
+            }
+            if (!_queuedQuickSendPaths.Contains(fileOrFolderPath, StringComparer.OrdinalIgnoreCase))
+            {
+                _queuedQuickSendPaths.Add(fileOrFolderPath);
+            }
+
+            _quickSendDebounceTimer?.Dispose();
+            _quickSendDebounceTimer = new Timer(_ => FlushQuickSendBatch(), null, 350, Timeout.Infinite);
+        }
+    }
+
+    private void FlushQuickSendBatch()
+    {
+        List<string> rawPaths;
+        string targetId;
+        lock (_quickSendLock)
+        {
+            rawPaths = new List<string>(_queuedQuickSendPaths);
+            targetId = _queuedQuickSendTargetId;
+            _queuedQuickSendPaths.Clear();
+            _queuedQuickSendTargetId = "";
+            _quickSendDebounceTimer?.Dispose();
+            _quickSendDebounceTimer = null;
+        }
+
+        if (rawPaths.Count == 0) return;
+
+        Task.Run(() =>
+        {
+            var stagedFiles = new List<object>();
+            foreach (var rawPath in rawPaths)
+            {
+                try
+                {
+                    if (File.Exists(rawPath))
+                    {
+                        var fi = new FileInfo(rawPath);
+                        stagedFiles.Add(new { path = fi.FullName, name = fi.Name, size = fi.Length });
+                    }
+                    else if (Directory.Exists(rawPath))
+                    {
+                        var dirInfo = new DirectoryInfo(rawPath);
+                        var tempDir = Path.Combine(Path.GetTempPath(), "EzShareFolderSend");
+                        if (!Directory.Exists(tempDir)) Directory.CreateDirectory(tempDir);
+                        var zipName = $"{dirInfo.Name}.zip";
+                        var zipPath = Path.Combine(tempDir, $"{dirInfo.Name}_{Guid.NewGuid().ToString("N").Substring(0, 6)}.zip");
+                        if (File.Exists(zipPath)) File.Delete(zipPath);
+                        ZipFile.CreateFromDirectory(dirInfo.FullName, zipPath, CompressionLevel.Fastest, true);
+                        lock (_tempZipCleanupPaths) { _tempZipCleanupPaths.Add(zipPath); }
+                        var zfi = new FileInfo(zipPath);
+                        stagedFiles.Add(new { path = zipPath, name = zipName, size = zfi.Length });
+                    }
+                }
+                catch { }
+            }
+
+            if (stagedFiles.Count == 0) return;
+
+            var targetPeer = _trustedDevices.GetById(targetId);
+            var payload = new
+            {
+                targetDeviceId = targetId,
+                targetDeviceName = targetPeer?.DeviceName ?? "",
+                files = stagedFiles
+            };
+
+            Dispatcher.Invoke(() =>
+            {
+                RestoreFromTray();
+                if (_webViewReady && WebView.CoreWebView2 != null)
+                {
+                    DispatchJsEvent("quick-send-requested", JsonSerializer.Serialize(payload));
+                }
+                else
+                {
+                    _pendingQuickSendPayload = payload;
+                }
+            });
+        });
+    }
+
+    private void CleanupTempZips()
+    {
+        lock (_tempZipCleanupPaths)
+        {
+            foreach (var p in _tempZipCleanupPaths)
+            {
+                try { if (File.Exists(p)) File.Delete(p); } catch { }
+            }
+            _tempZipCleanupPaths.Clear();
+        }
+    }
+
+    private void SyncShellIntegrations()
+    {
+        try
+        {
+            var exePath = FirewallService.GetCurrentExecutablePath();
+            ShellIntegrationService.SetStartWithWindows(_startWithWindows, exePath);
+            ShellIntegrationService.SyncExplorerContextMenu(
+                _contextMenuEnabled,
+                _trustedDevices.GetAllPublic(),
+                exePath,
+                GetCurrentEffectiveIconPath());
+        }
+        catch { }
     }
 
     private void WireUpEvents()
@@ -83,6 +365,8 @@ public partial class MainWindow : Window
 
         _trustedDevices.DevicesChanged += (trustedList) =>
         {
+            // Keep Windows Explorer right-click submenu in sync whenever Saved Devices change
+            _ = Task.Run(SyncShellIntegrations);
             Dispatcher.Invoke(() =>
             {
                 var json = JsonSerializer.Serialize(trustedList);
@@ -123,6 +407,21 @@ public partial class MainWindow : Window
             {
                 var json = JsonSerializer.Serialize(summary);
                 DispatchJsEvent("transfer-complete", json);
+
+                // Show native Windows tray notification if files arrived silently in background
+                if (!IsVisible || WindowState == WindowState.Minimized)
+                {
+                    try
+                    {
+                        var mb = (summary.TotalSizeBytes / (1024.0 * 1024.0)).ToString("0.0");
+                        _trayIcon?.ShowBalloonTip(
+                            5000,
+                            "EzShare — Files Received",
+                            $"Saved {summary.TotalFiles} file{(summary.TotalFiles == 1 ? "" : "s")} ({mb} MB). Click to open folder.",
+                            System.Windows.Forms.ToolTipIcon.Info);
+                    }
+                    catch { }
+                }
             });
         };
 
@@ -146,6 +445,7 @@ public partial class MainWindow : Window
 
         _transferClient.TransferComplete += (summary) =>
         {
+            CleanupTempZips();
             Dispatcher.Invoke(() =>
             {
                 var json = JsonSerializer.Serialize(summary);
@@ -155,6 +455,7 @@ public partial class MainWindow : Window
 
         _transferClient.TransferCancelled += (reason) =>
         {
+            CleanupTempZips();
             Dispatcher.Invoke(() =>
             {
                 var json = JsonSerializer.Serialize(new { reason });
@@ -164,6 +465,7 @@ public partial class MainWindow : Window
 
         _transferClient.TransferFailed += (reason) =>
         {
+            CleanupTempZips();
             Dispatcher.Invoke(() =>
             {
                 var json = JsonSerializer.Serialize(new { reason });
@@ -174,15 +476,16 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
-        // Start UDP discovery on background thread so UI thread is never blocked
-        _ = Task.Run(() => _discoveryService.Start());
+        if (_webViewReady) return;
+
+        // Start UDP discovery + Trusted Standby + Shell integration sync on background thread
+        StartBackgroundServices();
 
         var baseDir = AppDomain.CurrentDomain.BaseDirectory;
         var rendererDir = Path.Combine(baseDir, "src", "renderer");
 
         if (!Directory.Exists(rendererDir))
         {
-            // Fallback for development debugging
             rendererDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "src", "renderer"));
         }
 
@@ -205,7 +508,6 @@ public partial class MainWindow : Window
 
         await WebView.EnsureCoreWebView2Async(webViewEnv);
 
-        // Map virtual host name to local directory for high-speed offline local loading
         WebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
             "ezshare.local",
             rendererDir,
@@ -255,6 +557,10 @@ public partial class MainWindow : Window
                 downloadUpdate: () => callNative('downloadUpdate'),
                 installUpdate: () => callNative('installUpdate'),
                 setAutoUpdateEnabled: (enabled) => callNative('setAutoUpdateEnabled', !!enabled),
+                setStartWithWindows: (enabled) => callNative('setStartWithWindows', !!enabled),
+                setContextMenuEnabled: (enabled) => callNative('setContextMenuEnabled', !!enabled),
+                setRunInBackground: (enabled) => callNative('setRunInBackground', !!enabled),
+                getPendingQuickSend: () => callNative('getPendingQuickSend'),
                 setTheme: (themeMeta) => callNative('setTheme', themeMeta),
                 syncAllThemeIcons: (palettes) => callNative('syncAllThemeIcons', palettes),
                 setShortcutIconPreference: (mode, spec) => callNative('setShortcutIconPreference', { mode, spec }),
@@ -304,6 +610,10 @@ public partial class MainWindow : Window
                     _listeners['update-status-updated'] = _listeners['update-status-updated'] || [];
                     _listeners['update-status-updated'].push(cb);
                 },
+                onQuickSendRequested: (cb) => {
+                    _listeners['quick-send-requested'] = _listeners['quick-send-requested'] || [];
+                    _listeners['quick-send-requested'].push(cb);
+                },
                 onTransferProgress: (cb) => {
                     _listeners['transfer-progress'] = _listeners['transfer-progress'] || [];
                     _listeners['transfer-progress'].push(cb);
@@ -332,6 +642,16 @@ public partial class MainWindow : Window
         ");
 
         WebView.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
+        WebView.CoreWebView2.NavigationCompleted += (s, args) =>
+        {
+            _webViewReady = true;
+            if (App.InitialQuickSend != null)
+            {
+                var init = App.InitialQuickSend;
+                App.InitialQuickSend = null;
+                EnqueueQuickSendItem(init.TargetDeviceId, init.Path);
+            }
+        };
         WebView.CoreWebView2.Navigate("https://ezshare.local/index.html");
 
         // Run fast O(1) firewall check and background LAN detection immediately without stalling UI
@@ -422,7 +742,6 @@ public partial class MainWindow : Window
                         break;
 
                     case "getLocalInfo":
-                        // Return immediately (< 2 ms) — live network & firewall status stream asynchronously!
                         var fastFwStatus = await Task.Run(() => FirewallService.GetFirewallStatus());
                         _ = Task.Run(() => _discoveryService.NotifyNetworkChanged());
                         result = new
@@ -438,10 +757,18 @@ public partial class MainWindow : Window
                             trustedDevices = _trustedDevices.GetAllPublic(),
                             updateStatus = _updateService.GetStatus(),
                             autoUpdateEnabled = _updateService.AutoUpdateEnabled,
+                            startWithWindows = _startWithWindows,
+                            contextMenuEnabled = _contextMenuEnabled,
+                            runInBackground = _runInBackground,
                             iconThemeOverride = LoadConfigValue("IconThemeOverride") ?? "auto",
                             iconsDirectory = ThemeIconService.GetIconsDirectory(),
                             os = "windows"
                         };
+                        break;
+
+                    case "getPendingQuickSend":
+                        result = _pendingQuickSendPayload;
+                        _pendingQuickSendPayload = null;
                         break;
 
                     case "getTrustedDevices":
@@ -474,16 +801,42 @@ public partial class MainWindow : Window
                             _ = Task.Run(async () =>
                             {
                                 await Task.Delay(250);
-                                Dispatcher.Invoke(() => Close());
+                                Dispatcher.Invoke(() =>
+                                {
+                                    _allowClose = true;
+                                    Close();
+                                });
                             });
                         }
                         break;
 
                     case "setAutoUpdateEnabled":
-                        bool enabled = payload.ValueKind == JsonValueKind.True;
-                        _updateService.AutoUpdateEnabled = enabled;
-                        SaveConfigValue("AutoUpdateEnabled", enabled ? "true" : "false");
+                        bool autoUpd = payload.ValueKind == JsonValueKind.True;
+                        _updateService.AutoUpdateEnabled = autoUpd;
+                        SaveConfigValue("AutoUpdateEnabled", autoUpd ? "true" : "false");
                         result = _updateService.GetStatus();
+                        break;
+
+                    case "setStartWithWindows":
+                        _startWithWindows = payload.ValueKind == JsonValueKind.True;
+                        SaveConfigValue("StartWithWindows", _startWithWindows ? "true" : "false");
+                        result = ShellIntegrationService.SetStartWithWindows(_startWithWindows);
+                        break;
+
+                    case "setContextMenuEnabled":
+                        _contextMenuEnabled = payload.ValueKind == JsonValueKind.True;
+                        SaveConfigValue("ContextMenuEnabled", _contextMenuEnabled ? "true" : "false");
+                        result = ShellIntegrationService.SyncExplorerContextMenu(
+                            _contextMenuEnabled,
+                            _trustedDevices.GetAllPublic(),
+                            null,
+                            GetCurrentEffectiveIconPath());
+                        break;
+
+                    case "setRunInBackground":
+                        _runInBackground = payload.ValueKind == JsonValueKind.True;
+                        SaveConfigValue("RunInBackground", _runInBackground ? "true" : "false");
+                        result = _runInBackground;
                         break;
 
                     case "setTheme":
@@ -615,6 +968,7 @@ public partial class MainWindow : Window
                         }
                         int assignedPort = _transferServer.Start(destFolder);
                         _discoveryService.SetReceiverReady(true, assignedPort);
+                        _discoveryService.SetTrustedStandby(true, assignedPort);
                         var receiverNet = _discoveryService.GetCurrentNetworkStatus();
                         result = new
                         {
@@ -629,7 +983,7 @@ public partial class MainWindow : Window
 
                     case "stopReceiver":
                         _discoveryService.SetReceiverReady(false);
-                        _transferServer.Dispose();
+                        _transferServer.EnterStandbyMode();
                         result = true;
                         break;
 
@@ -669,15 +1023,25 @@ public partial class MainWindow : Window
         {
             try
             {
-                if (obj is CoreWebView2File file && !string.IsNullOrWhiteSpace(file.Path) && File.Exists(file.Path))
+                if (obj is CoreWebView2File file && !string.IsNullOrWhiteSpace(file.Path))
                 {
-                    var fi = new FileInfo(file.Path);
-                    list.Add(new
+                    if (File.Exists(file.Path))
                     {
-                        path = file.Path,
-                        name = fi.Name,
-                        size = fi.Length
-                    });
+                        var fi = new FileInfo(file.Path);
+                        list.Add(new { path = file.Path, name = fi.Name, size = fi.Length });
+                    }
+                    else if (Directory.Exists(file.Path))
+                    {
+                        var dirInfo = new DirectoryInfo(file.Path);
+                        var tempDir = Path.Combine(Path.GetTempPath(), "EzShareFolderSend");
+                        if (!Directory.Exists(tempDir)) Directory.CreateDirectory(tempDir);
+                        var zipPath = Path.Combine(tempDir, $"{dirInfo.Name}_{Guid.NewGuid().ToString("N").Substring(0, 6)}.zip");
+                        if (File.Exists(zipPath)) File.Delete(zipPath);
+                        ZipFile.CreateFromDirectory(dirInfo.FullName, zipPath, CompressionLevel.Fastest, true);
+                        lock (_tempZipCleanupPaths) { _tempZipCleanupPaths.Add(zipPath); }
+                        var zfi = new FileInfo(zipPath);
+                        list.Add(new { path = zipPath, name = $"{dirInfo.Name}.zip", size = zfi.Length });
+                    }
                 }
             }
             catch { }
@@ -704,7 +1068,6 @@ public partial class MainWindow : Window
                 ApplyThemeBrushesOnly(doc.RootElement);
             }
 
-            // Load cached themed icon synchronously for Frame-0 taskbar icon
             var effectiveIconId = !string.Equals(iconOverride, "auto", StringComparison.OrdinalIgnoreCase)
                 ? iconOverride
                 : savedThemeId;
@@ -793,8 +1156,6 @@ public partial class MainWindow : Window
         try
         {
             ApplyThemeBrushesOnly(payload);
-
-            // Persist exact theme chrome JSON so next launch renders the right theme on Frame 0
             SaveConfigValue("ThemeChromeJson", payload.GetRawText());
 
             if (payload.TryGetProperty("id", out var idEl))
@@ -806,7 +1167,6 @@ public partial class MainWindow : Window
                 }
             }
 
-            // Automatically sync taskbar & Windows shortcut icons when set to follow app theme
             var iconOverride = LoadConfigValue("IconThemeOverride") ?? "auto";
             if (string.Equals(iconOverride, "auto", StringComparison.OrdinalIgnoreCase))
             {
@@ -831,7 +1191,23 @@ public partial class MainWindow : Window
             }
             if (syncShortcuts)
             {
-                _ = Task.Run(() => ThemeIconService.ApplyThemeIconToShortcuts(spec));
+                _ = Task.Run(() =>
+                {
+                    var res = ThemeIconService.ApplyThemeIconToShortcuts(spec);
+                    Dispatcher.Invoke(UpdateTrayIconImage);
+                    if (_contextMenuEnabled)
+                    {
+                        ShellIntegrationService.SyncExplorerContextMenu(true, _trustedDevices.GetAllPublic(), null, res.IconPath);
+                    }
+                });
+            }
+            else
+            {
+                _ = Task.Run(() =>
+                {
+                    ThemeIconService.EnsureThemeIconFile(spec);
+                    Dispatcher.Invoke(UpdateTrayIconImage);
+                });
             }
         }
         catch { }
@@ -952,7 +1328,6 @@ public partial class MainWindow : Window
         }
         catch { }
 
-        // Default to ~/Downloads/EzShare
         var defaultFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "EzShare");
         try
         {
@@ -1012,6 +1387,27 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        if (!_allowClose && _runInBackground)
+        {
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
+
+        if (_trayIcon != null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+
+        if (App.SingleInstance != null)
+        {
+            App.SingleInstance.CommandReceived -= OnSingleInstanceCommandReceived;
+            App.SingleInstance.Dispose();
+        }
+
+        CleanupTempZips();
         _discoveryService.Dispose();
         _transferServer.Dispose();
         _transferClient.Dispose();
